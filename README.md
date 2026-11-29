@@ -45,3 +45,7 @@ node tools/tune.js 10     # refit THAW_TABLE to the target pacing (parallel, ~mi
 * `src/render/`, `src/ui/` and `src/audio/` only read sim state and its event queue.
 * `docs/DESIGN.md` explains the design; `docs/ACCEPTANCE.md` lists every acceptance criterion and
   how it is verified.
+
+## License
+
+[MIT](LICENSE) © 2026 Gabriel De Oliveira

@@ -1,7 +1,8 @@
 {
   "name": "last-ember",
   "version": "1.0.0",
-  "description": "Last Ember — a small, finishable physical incremental game.",
+  "description": "Last Ember \u2014 a small, finishable physical incremental game.",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "scripts": {
@@ -9,5 +10,7 @@
     "test": "node --test tests/*.test.js",
     "balance": "node tools/balance.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }
