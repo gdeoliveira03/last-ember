@@ -292,7 +292,9 @@ canvas.addEventListener('pointerdown', (e) => {
     holdTimer = setInterval(() => {
       if (holdPos) playerPoke(holdPos.x, holdPos.y);
     }, 125);
-    canvas.setPointerCapture?.(e.pointerId);
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch { /* the pointer was already released (or the event was synthetic) */ }
     return;
   }
   const b = buildingAt(p.x, p.y);

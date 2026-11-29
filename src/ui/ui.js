@@ -94,6 +94,20 @@ const UNIT_LINE = {
   wisp: (st) => `${fmt(st.wispCap)} per catch, ${st.wispRate.toFixed(1)} catches/s`,
 };
 
+// Which Nub each Hearth item helps (shown on the item; unlisted ones help everything).
+const HEARTH_FOR = { molten: 'bonk', deep: 'haul', frostbite: 'sling', whisper: 'kite', tunnels: 'dig', avalanche: 'boulder' };
+
+// Village roster sections, in valley order. readout(ui) is the live line in the section header.
+const ROLES = [
+  { id: 'strike', title: 'Strikers', blurb: 'knock cinders loose', members: ['bonk', 'sling', 'bellows', 'boulder'],
+    readout: (ui) => `${fmt(ui.st.dps)} dmg/s` },
+  { id: 'gather', title: 'Gatherers', blurb: 'bring them home', members: ['haul', 'kite', 'dig', 'wisp'],
+    readout: (ui) => {
+      const sh = ui.flowShare();
+      return sh ? `carrying ${fmtPct(sh[0])} · spilling ${fmtPct(sh[2])}` : '';
+    } },
+];
+
 function effectPair(S, b, id, n = 1) {
   const e = EFFECT[id];
   if (!e) return null;
@@ -136,7 +150,7 @@ function hireDelta(S, b, n) {
   const next = valueIf(S, () => { S.b[b].count += n; }, () => { S.b[b].count -= n; }, (st) => m.v(S, st));
   const d = next - cur;
   let out = m.f(d);
-  if (cur > 0 && d > 0) out += ` (+${fmtPct(d / cur)})`;
+  if (cur > 0 && d > 0) out += d / cur < 0.01 ? ' (<1%)' : ` (+${fmtPct(d / cur)})`;
   const c = S.b[b].count;
   const kinship = (BUILDINGS[b].kinship || []).filter((k) => c < k.n && c + n >= k.n);
   if (kinship.length) out += ` · unlocks ${kinship.map((k) => k.desc.split(':')[0]).join(', ')}`;
@@ -219,15 +233,15 @@ function savingText(missing, w, fill) {
 const HINTS = [
   { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || S.meta.perks.autopoke },
   { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
-  { id: 'hire', text: 'Pick Bonkers in the Village tab and hire one to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
+  { id: 'hire', text: 'Hire a Bonker (Village tab, under Strikers) to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
   { id: 'whois', text: 'Not sure who is who? Hover over a Nub or a building in the valley (tap on phones). Hovering a building in the Village marks its Nubs.', when: (S) => new Set(S.units.map((u) => u.type)).size >= 2, done: (S, t) => t > 16 },
-  { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow (Hoard, in the Village tab): each one houses 2 more Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
+  { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow at the top of the Village tab: each one houses 2 more Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
   { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
-  { id: 'overflow', text: 'The heap is full: new cinders smoulder away. Hire collectors or dig a Deeper Pit.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
+  { id: 'overflow', text: 'The heap is full, so it burns at top speed (good for Warmth). Extra cinders spill off: hire Gatherers to turn them into money, or dig a Deeper Pit to burn more at once.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
   { id: 'thaw1', text: 'Thaw! New cinders are worth ×3, and you earned a Heartcoal. Spend it in the Hearth tab.', when: (S) => S.thaw >= 1, done: (S, t) => Object.keys(S.hearth).length > 0 || t > 20 },
   { id: 'sunmote', text: 'A golden Sunmote! Click it (or press S) before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
   { id: 'rekindle', text: 'The stars are watching. Rekindle in the Stars tab: start over, keeping permanent Starlight upgrades and automation.', when: (S) => S.meta.bestThaw >= REKINDLE_MIN_THAW, done: (S, t) => S.meta.runs > 1 || t > 25 },
-  { id: 'foreman', text: "Foreman’s Whistle: set a heap % in the Hoard. Collectors wait until the heap is that full, so more of it burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
+  { id: 'foreman', text: "Foreman’s Whistle: set a heap % under Hoard upgrades. Collectors wait until the heap is that full, so more of it burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
 ];
 
 let modalSeq = 0;
@@ -239,7 +253,7 @@ export class UI {
     this.o = opts; // { save, exportSave, importSave, reset, audio, renderer, onSettings }
     this.tab = 'village';
     this.buyN = 1;
-    this.vsel = 'hoard'; // building shown in the Village tab
+    this.vopen = null; // roster row expanded in the Village tab
     this.goalTarget = undefined;
     this.sig = '';
     this.updaters = [];
@@ -310,7 +324,7 @@ export class UI {
     el.warmText = h('div', { class: 'bar-text' });
     el.heapFill = h('div', { class: 'bar-fill heap' });
     el.heapText = h('div', { class: 'bar-text' });
-    el.flow = h('div', { class: 'hud-flow', title: 'Where landed cinders go (last ~10 s): carried to the Hoard become Cinders, burned ones become Warmth, lost ones overflowed a full heap.' });
+    el.flow = h('div', { class: 'hud-flow', title: 'Where landed cinders go (last ~10 s): carried to the Hoard become Cinders, burned ones become Warmth, spilled ones fell off a full heap.' });
     el.chips = h('div', { class: 'chips' });
     // Chips are buttons: hover shows the title, a tap/click shows it as a toast (touch has no hover).
     const chip = (cls, title) => h('button', { type: 'button', class: `chip ${cls}`, title, onclick: () => this.toast(title) });
@@ -327,7 +341,7 @@ export class UI {
       h('div', { class: 'hud-mid' },
         el.thawName,
         h('div', { class: 'bar', title: 'Warmth: fills as cinders burn on the heap. When full, the ground Thaws.' }, el.warmFill, el.warmText),
-        h('div', { class: 'bar', title: 'Heap fill. When full, new cinders are lost.' }, el.heapFill, el.heapText)),
+        h('div', { class: 'bar', title: 'Heap: a full heap burns fastest (most Warmth). Extra cinders spill off unless Gatherers carry them home first.' }, el.heapFill, el.heapText)),
       el.flow,
       el.right = h('div', { class: 'hud-right' }, el.buffs, el.rek),
     );
@@ -358,9 +372,9 @@ export class UI {
     const overflowing = S.time - S.lastOverflow < 1;
     el.heapFill.classList.toggle('over', overflowing);
     let status = '';
-    if (overflowing) status = ' · FULL, overflowing!';
+    if (overflowing) status = ' · burning fastest';
     else if (!collectorsWorking(S, st)) status = S.haulRest ? ' · collectors resting' : ` · collectors waiting for ${fmtPct(S.foreman)}`;
-    setText(el.heapText, `Heap ${fmtPct(fill)}${status}`);
+    setText(el.heapText, overflowing ? `Heap full${status}` : `Heap ${fmtPct(fill)}${status}`);
     setText(el.flow, this.flowText());
     setText(el.nubs, `🐾 ${idleNubs(S)}/${totalNubs(S)}`);
     el.heat.hidden = !(S.b.bellows.built || S.heat > 0.5);
@@ -381,9 +395,9 @@ export class UI {
     el.right.hidden = !can && !bt;
   }
 
-  // Share of landed cinders that were carried / burned / lost, smoothed over ~10 s from
-  // the sim's piece accounting (read-only), plus Warmth per second.
-  flowText() {
+  // Share of landed cinders [carried home, burned, spilled], smoothed over ~10 s from the sim's
+  // piece accounting (read-only). null until there is data.
+  flowShare() {
     const S = this.S;
     const now = performance.now() / 1000;
     const a = S.acc;
@@ -398,11 +412,17 @@ export class UI {
       }
       Object.assign(f, { t: now, dep: a.deposited, burn: a.burned, lost: a.lost });
     }
+    return f.share;
+  }
+
+  flowText() {
+    const S = this.S;
+    const share = this.flowShare();
     const warm = S.thaw < MAX_THAW ? `+${fmt(S.rate.wps)} Warmth/s` : '';
-    if (!f.share) return warm;
-    const [c, b, l] = f.share;
+    if (!share) return warm;
+    const [c, b, l] = share;
     const parts = [`carried ${fmtPct(c)}`, `burned ${fmtPct(b)}`];
-    if (l >= 0.005) parts.push(`lost ${fmtPct(l)}`);
+    if (l >= 0.005) parts.push(`spilled ${fmtPct(l)}`);
     return [warm, parts.join(' · ')].filter(Boolean).join('  ·  ');
   }
 
@@ -418,7 +438,7 @@ export class UI {
 
   signature() {
     const S = this.S;
-    const parts = [this.tab, this.vsel, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
+    const parts = [this.tab, this.vopen, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
     for (const b of BUILDING_ORDER) parts.push(S.b[b].built ? 1 : 0, E.isUnlocked(S, b) ? 1 : 0);
     parts.push(S.b.haul.up.foreman ? 1 : 0, this.visibleTabs().length, S.settings.numbers);
     return parts.join('|');
@@ -578,9 +598,13 @@ export class UI {
     return h('label', { class: 'toggle', title }, input, h('span', {}, label));
   }
 
-  // -------------------------------------------------------------- village
-  // Buildings shown in the Village picker, in valley order: every built or unlocked one plus a
-  // single teaser for the next locked building.
+  // -------------------------------------------------------------- village (roster)
+  // The Village is a roster grouped by what Nubs do, in valley order: Strikers knock cinders
+  // loose near the Ember, Gatherers carry them toward the Hoard. Each Nub type is one row with
+  // its hire button; clicking a row opens its upgrades, Kinship and automation (one at a time).
+
+  // Buildings the roster shows: every built or unlocked one, plus one teaser for the next
+  // locked building.
   villageList() {
     const S = this.S;
     const list = [];
@@ -596,34 +620,66 @@ export class UI {
     return list;
   }
 
-  // Anything in this building the player could buy right now (ignores what automation buys).
-  readyIn(b) {
+  // Upgrades in this building the player could buy right now (0 when automation buys them).
+  upgradesReady(b) {
     const S = this.S;
-    const def = BUILDINGS[b];
-    if (b !== 'hoard' && !S.b[b].built) return E.isUnlocked(S, b) && E.checkBuild(S, b).ok;
-    if (b === 'hoard' && !(S.meta.perks.autoburrow && E.autoOn(S, 'burrow')) && E.checkBurrow(S, 1).ok) return true;
-    if (def.hire && !(S.meta.perks.autohire && E.autoOn(S, 'hire', b)) && E.checkHire(S, b, 1).ok) return true;
-    if (S.meta.perks.autoup && E.autoOn(S, 'up', b)) return false;
-    return def.upgrades.some((u) => E.checkUpgrade(S, b, u.id).ok);
+    if (S.meta.perks.autoup && E.autoOn(S, 'up', b)) return 0;
+    return BUILDINGS[b].upgrades.filter((u) => E.checkUpgrade(S, b, u.id).ok).length;
   }
 
-  selectBuilding(b, { focusChip = false } = {}) {
-    this.vsel = b;
+  toggleRow(b) {
+    const opening = this.vopen !== b;
+    this.vopen = opening ? b : null;
+    const top = this.body.scrollTop;
     this.update(true);
-    this.body.scrollTop = 0;
-    if (focusChip) this.body.querySelector(`.bchip[data-b="${b}"]`)?.focus();
+    this.body.scrollTop = top;
+    this.body.querySelector(`[data-row="${b}"] .rr-head`)?.focus();
+    if (opening && b !== 'hoard') this.o.renderer?.pulse(b, 2.5);
   }
 
-  pickKey(e, ids) {
-    const i = ids.indexOf(this.vsel);
-    let j = null;
-    if (e.key === 'ArrowRight') j = (i + 1) % ids.length;
-    else if (e.key === 'ArrowLeft') j = (i - 1 + ids.length) % ids.length;
-    else if (e.key === 'Home') j = 0;
-    else if (e.key === 'End') j = ids.length - 1;
-    if (j == null) return;
-    e.preventDefault();
-    this.selectBuilding(ids[j], { focusChip: true });
+  // Open a building's row (from the valley, the Next goal or a hint) and bring it into view.
+  selectBuilding(b) {
+    this.vopen = b;
+    this.update(true);
+    this.body.querySelector(`[data-row="${b}"]`)?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  // A compact buy button for roster rows: same five states as buy rows, a fill that shows
+  // progress while saving up, and the reason in its tooltip when it can't be bought.
+  actButton({ label, check, onBuy, price, name }) {
+    const S = this.S;
+    const btn = h('button', { class: 'act', type: 'button', onclick: () => {
+      const r = onBuy();
+      flashOnce(btn, r && !r.ok ? 'nope' : 'bought');
+      if (r && !r.ok) this.o.audio.error();
+      this.update();
+    } });
+    let state = '';
+    this.updaters.push(() => {
+      const r = check();
+      const next = buyState(r, false);
+      if (next !== state) {
+        if (state) btn.classList.remove(state);
+        btn.classList.add(next);
+        state = next;
+      }
+      const text = label();
+      setText(btn, text);
+      btn.setAttribute('aria-disabled', r.ok ? 'false' : 'true');
+      const why = r.ok ? '' : r.reason;
+      if (btn._why !== why || btn._text !== text) {
+        btn._why = why;
+        btn._text = text;
+        btn.title = why;
+        btn.setAttribute('aria-label', `${name}: ${text}${why ? `. ${why}` : ''}`);
+      }
+      const p = next === 'saving' && price ? `${Math.min(100, (S.cinders / Math.max(1e-9, price())) * 100).toFixed(1)}%` : '0%';
+      if (btn._p !== p) {
+        btn._p = p;
+        btn.style.setProperty('--p', p);
+      }
+    });
+    return btn;
   }
 
   tab_village() {
@@ -633,56 +689,164 @@ export class UI {
     wrap.append(h('div', { class: 'buy-mode' }, h('span', {}, 'Buy'),
       ...modes.map((m) => h('button', { class: `chipbtn${this.buyN === m ? ' active' : ''}`, onclick: () => { this.buyN = m; this.update(); } }, m === 'max' ? 'Max' : `×${m}`))));
     if (S.thaw >= MAX_THAW || S.ended) wrap.append(this.sunspireCard());
+    wrap.append(this.nubBar());
 
     const list = this.villageList();
-    const ids = list.map((x) => x.b);
-    if (!ids.includes(this.vsel)) this.vsel = 'hoard';
-    const pick = h('div', { class: 'bpick', role: 'tablist', 'aria-label': 'Buildings', onkeydown: (e) => this.pickKey(e, ids) });
-    for (const { b, kind } of list) {
-      const def = BUILDINGS[b];
-      const sel = b === this.vsel;
-      const sub = h('span', { class: 'bc-sub' });
-      const name = b === 'hoard' ? 'Hoard' : kind === 'locked' ? '???' : `${def.unit}s`;
-      const chip = h('button', {
-        class: `bchip ${kind}${sel ? ' active' : ''}`, type: 'button', role: 'tab', id: `bchip-${b}`, 'data-b': b,
-        'aria-selected': sel ? 'true' : 'false', 'aria-controls': 'bview', tabindex: sel ? '0' : '-1',
-        title: kind === 'locked' ? E.unlockText(b) : def.name,
-        onclick: () => {
-          this.selectBuilding(b);
-          if (kind !== 'locked') this.o.renderer?.pulse(b, 2.5);
-        },
-        onmouseenter: () => kind !== 'locked' && this.o.renderer?.setHover(b),
-        onmouseleave: () => this.o.renderer?.setHover(null),
-        onfocus: () => kind !== 'locked' && this.o.renderer?.setHover(b),
-        onblur: () => this.o.renderer?.setHover(null),
-      }, h('span', { class: 'bc-name' }, name), sub, h('span', { class: 'bc-dot', 'aria-hidden': 'true' }));
-      this.updaters.push(() => {
-        let t;
-        if (b === 'hoard') t = `${idleNubs(S)} idle`;
-        else if (kind === 'built') t = `×${S.b[b].count}`;
-        else if (kind === 'new') t = 'NEW';
-        else t = def.unlock?.thaw ? `Thaw ${def.unlock.thaw}` : 'Soon';
-        setText(sub, t);
-        const ready = kind !== 'locked' && this.readyIn(b);
-        if (chip._ready !== ready) {
-          chip._ready = ready;
-          chip.classList.toggle('has-ready', ready);
-          chip.setAttribute('aria-label', `${kind === 'locked' ? 'Locked building' : def.name}, ${t}${ready ? ', something to buy' : ''}`);
-        }
-      });
-      pick.append(chip);
+    const kindOf = Object.fromEntries(list.map((x) => [x.b, x.kind]));
+    if (this.vopen && !kindOf[this.vopen]) this.vopen = null;
+    for (const role of ROLES) {
+      const members = role.members.filter((b) => kindOf[b] === 'built' || kindOf[b] === 'new');
+      if (!members.length) continue;
+      const read = h('span', { class: 'rsec-read' });
+      this.updaters.push(() => setText(read, role.readout(this)));
+      wrap.append(
+        h('div', { class: 'rsec-head' }, h('span', { class: 'rsec-title' }, role.title, h('span', { class: 'rsec-blurb' }, role.blurb)), read),
+        h('div', { class: 'rgroup' }, ...members.map((b) => this.rosterRow(b, kindOf[b]))));
     }
-    wrap.append(pick);
-
-    const kind = list.find((x) => x.b === this.vsel).kind;
-    const b = this.vsel;
-    let card;
-    if (b === 'hoard') card = this.hoardCard();
-    else if (kind === 'built') card = this.unitCard(b);
-    else if (kind === 'new') card = this.buildCard(b);
-    else card = h('div', { class: 'card locked', id: `card-${b}` }, h('div', { class: 'card-title' }, '???'), h('p', { class: 'muted' }, `${E.unlockText(b)}. Keep going to find out what it is.`));
-    wrap.append(h('div', { class: 'bview', id: 'bview', role: 'tabpanel', 'aria-labelledby': `bchip-${b}` }, card));
+    const hread = h('span', { class: 'rsec-read' });
+    this.updaters.push(() => setText(hread, `heap ${fmt(this.st.heapCap)} · value ×${fmt(this.st.valuePerPiece)}`));
+    wrap.append(
+      h('div', { class: 'rsec-head' }, h('span', { class: 'rsec-title' }, 'Hoard', h('span', { class: 'rsec-blurb' }, 'heap, value, your pokes')), hread),
+      h('div', { class: 'rgroup' }, this.rosterRow('hoard', 'built')));
+    const soon = list.find((x) => x.kind === 'locked');
+    if (soon) wrap.append(h('div', { class: 'rr-soon', id: `card-${soon.b}`, 'data-row': soon.b }, h('b', {}, '???'), ` · ${E.unlockText(soon.b)}. Keep going to find out what it is.`));
     return wrap;
+  }
+
+  // Idle Nubs gate every hire, so they and the Dig Burrow button sit at the top.
+  nubBar() {
+    const S = this.S;
+    const bar = h('div', { class: 'nubbar' });
+    const info = h('span', { class: 'nb-info' });
+    const sub = h('span', { class: 'nb-sub' });
+    // ×10/×100 stop at the hillside's limit rather than refusing outright.
+    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows)));
+    const dig = this.actButton({
+      name: 'Burrows',
+      label: () => (S.burrows >= MAX_BURROWS ? 'Hillside full' : `Dig Burrow${n() > 1 ? ` ×${n()}` : ''} · ${fmt(E.burrowCostN(S, n()))}`),
+      check: () => (S.burrows >= MAX_BURROWS ? { ok: false, code: E.MAX, reason: 'The hillside is full' } : E.checkBurrow(S, n())),
+      onBuy: () => E.buildBurrow(S, n()),
+      price: () => E.burrowCostN(S, n()),
+    });
+    this.updaters.push(() => {
+      const idle = idleNubs(S);
+      setText(info, `${idle} idle Nub${idle === 1 ? '' : 's'} of ${totalNubs(S)}`);
+      setText(sub, `${S.burrows} Burrow${S.burrows === 1 ? '' : 's'}, 2 Nubs each · Huddle: all Nubs work +${fmtPct(this.st.huddle - 1)} harder`);
+      bar.classList.toggle('empty', idle === 0);
+    });
+    bar.append(h('div', { class: 'nb-text' }, info, sub), dig);
+    if (S.meta.perks.autoburrow) bar.append(this.toggle('Auto', () => E.autoOn(S, 'burrow'), (v) => E.setAuto(S, 'burrow', null, v), 'Auto-dig Burrows'));
+    return bar;
+  }
+
+  rosterRow(b, kind) {
+    const S = this.S;
+    const def = BUILDINGS[b];
+    const open = this.vopen === b;
+    const isHoard = b === 'hoard';
+    const count = h('span', { class: 'rr-count' });
+    const meta = h('span', { class: 'rr-meta' });
+    const head = h('button', {
+      class: 'rr-head', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': `rb-${b}`,
+      onclick: () => this.toggleRow(b),
+      onmouseenter: () => this.o.renderer?.setHover(b),
+      onmouseleave: () => this.o.renderer?.setHover(null),
+      onfocus: () => this.o.renderer?.setHover(b),
+      onblur: () => this.o.renderer?.setHover(null),
+    }, isHoard ? null : portrait(b), h('span', { class: 'rr-name' }, isHoard ? 'Hoard upgrades' : kind === 'new' ? def.name : `${def.unit}s`), count, meta,
+    h('span', { class: 'rr-chev', 'aria-hidden': 'true' }, open ? '▾' : '▸'));
+    this.updaters.push(() => {
+      setText(count, isHoard || kind === 'new' ? '' : `×${S.b[b].count}`);
+      const bits = [];
+      if (kind === 'new') bits.push('NEW');
+      else {
+        const nextKin = (def.kinship || []).find((m) => S.b[b].count < m.n);
+        if (def.kinship) bits.push(nextKin ? `kin ${S.b[b].count}/${nextKin.n}` : 'kin ✓');
+        if (S.meta.perks.autohire && def.hire && E.autoOn(S, 'hire', b)) bits.push('auto');
+        const ready = this.upgradesReady(b);
+        if (ready) bits.push(`${ready} ready`);
+      }
+      const t = bits.join(' · ');
+      if (meta._t !== t) {
+        meta._t = t;
+        meta.replaceChildren(...bits.flatMap((x, i) => [i ? ' · ' : '', /ready|NEW/.test(x) ? h('span', { class: 'ready' }, x) : x]));
+      }
+    });
+    let act = null;
+    if (kind === 'new') {
+      act = this.actButton({ name: def.name, label: () => `Build · ${fmt(def.buildCost)}`, check: () => E.checkBuild(S, b), onBuy: () => E.build(S, b), price: () => def.buildCost });
+    } else if (def.hire) {
+      const n = () => (this.buyN === 'max' ? Math.max(1, E.maxHires(S, b)) : this.buyN);
+      act = this.actButton({
+        name: `Hire ${def.unit}`,
+        label: () => `Hire${n() > 1 ? ` ×${n()}` : ''} · ${fmt(E.hireCostN(S, b, n()))}`,
+        check: () => E.checkHire(S, b, n()),
+        onBuy: () => E.hire(S, b, n()),
+        price: () => E.hireCostN(S, b, n()),
+      });
+    }
+    const row = h('div', { class: `rrow ${kind}${open ? ' open' : ''}`, id: `card-${b}`, 'data-row': b }, h('div', { class: 'rr-line' }, head, act));
+    if (open) row.append(isHoard ? this.hoardBody() : this.rosterBody(b, kind));
+    return row;
+  }
+
+  rosterBody(b, kind) {
+    const S = this.S;
+    const def = BUILDINGS[b];
+    const body = h('div', { class: 'rr-body', id: `rb-${b}` }, h('p', { class: 'muted' }, def.desc));
+    if (kind === 'new') return body;
+    const line = h('p', { class: 'unit-line' });
+    const next = h('p', { class: 'unit-line' });
+    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxHires(S, b)) : this.buyN);
+    this.updaters.push(() => {
+      setText(line, `Each ${def.unit}: ${UNIT_LINE[b](this.st)}`);
+      setText(next, `Next hire: ${hireDelta(S, b, n())}`);
+    });
+    body.append(line, next);
+    for (const u of def.upgrades) body.append(this.upgradeRow(b, u));
+    if (def.kinship) {
+      const kl = h('ul', { class: 'kinship' });
+      for (const m of def.kinship) {
+        const li = h('li');
+        this.updaters.push(() => {
+          const ok = kin(S, m.id);
+          li.classList.toggle('ok', ok);
+          const desc = spoils(S, m.desc) ? '???: a bonus for a Nub you haven’t met yet' : m.desc;
+          setText(li, `${ok ? '✓' : `${Math.min(S.b[b].count, m.n)}/${m.n}`}  ${desc}`);
+        });
+        kl.append(li);
+      }
+      body.append(h('div', { class: 'kin-title' }, 'Kinship · bonuses for having many'), kl);
+    }
+    const autos = h('div', { class: 'controls' });
+    if (S.meta.perks.autohire) autos.append(this.toggle('Auto-hire', () => E.autoOn(S, 'hire', b), (v) => E.setAuto(S, 'hire', b, v)));
+    if (S.meta.perks.autoup) autos.append(this.toggle('Auto-upgrade', () => E.autoOn(S, 'up', b), (v) => E.setAuto(S, 'up', b, v)));
+    if (autos.childNodes.length) body.append(autos);
+    return body;
+  }
+
+  hoardBody() {
+    const S = this.S;
+    const body = h('div', { class: 'rr-body', id: 'rb-hoard' }, h('p', { class: 'muted' }, BUILDINGS.hoard.desc));
+    for (const u of BUILDINGS.hoard.upgrades) body.append(this.upgradeRow('hoard', u));
+    const ctl = h('div', { class: 'controls' });
+    ctl.append(this.toggle('Rest all collectors', () => S.haulRest, (v) => E.setRest(S, v), 'Collectors finish their trip, then wait. Everything left on the heap burns into Warmth.'));
+    if (S.b.haul.up.foreman) {
+      const lab = h('span', { class: 'muted' });
+      const range = h('input', { type: 'range', min: '0', max: '95', step: '5', 'aria-label': 'Foreman heap threshold' });
+      range.addEventListener('input', () => {
+        E.setForeman(S, Number(range.value) / 100);
+        this.update();
+      });
+      this.updaters.push(() => {
+        if (document.activeElement !== range) range.value = String(Math.round(S.foreman * 100));
+        setText(lab, S.foreman > 0 ? `Foreman: collectors work only while heap ≥ ${fmtPct(S.foreman)}` : 'Foreman: off (collectors always work)');
+      });
+      ctl.append(h('div', { class: 'foreman' }, lab, range));
+    }
+    if (S.meta.perks.autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
+    body.append(ctl);
+    return body;
   }
 
   // The nearest milestone: an unlocked building to build, the next unlock, Rekindle, or the
@@ -757,48 +921,6 @@ export class UI {
     }
   }
 
-  hoardCard() {
-    const S = this.S;
-    const card = h('div', { class: 'card', id: 'card-hoard' });
-    const title = h('div', { class: 'card-title' }, h('span', {}, 'Hoard & Burrows'));
-    const info = h('p', { class: 'muted' });
-    this.updaters.push(() => setText(info, `${S.burrows} Burrow${S.burrows === 1 ? ' houses' : 's house'} ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: all Nubs work +${fmtPct(this.st.huddle - 1)} harder (more Nubs, more effort). Cinder value ×${fmt(this.st.valuePerPiece)}.`));
-    card.append(title, info);
-    // ×10/×100 stop at the hillside's limit rather than refusing outright.
-    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows)));
-    card.append(this.buyButton({
-      label: () => `Dig Burrow${n() > 1 ? ` ×${n()}` : ''}`,
-      extra: () => (S.burrows >= MAX_BURROWS ? 'The hillside is full.' : burrowDelta(S, Math.min(n(), MAX_BURROWS - S.burrows))),
-      cost: () => `${fmt(E.burrowCostN(S, n()))}`,
-      price: () => E.burrowCostN(S, n()),
-      maxed: () => S.burrows >= MAX_BURROWS,
-      maxedLabel: 'FULL',
-      check: () => E.checkBurrow(S, n()),
-      onBuy: () => E.buildBurrow(S, n()),
-    }));
-    for (const u of BUILDINGS.hoard.upgrades) card.append(this.upgradeRow('hoard', u));
-    // collector controls
-    const ctl = h('div', { class: 'controls' });
-    ctl.append(this.toggle('Rest all collectors', () => S.haulRest, (v) => E.setRest(S, v), 'Collectors finish their trip, then wait. Everything left on the heap burns into Warmth.'));
-    if (S.b.haul.up.foreman) {
-      const lab = h('span', { class: 'muted' });
-      const range = h('input', { type: 'range', min: '0', max: '95', step: '5', 'aria-label': 'Foreman heap threshold' });
-      range.addEventListener('input', () => {
-        E.setForeman(S, Number(range.value) / 100);
-        this.update();
-      });
-      this.updaters.push(() => {
-        if (document.activeElement !== range) range.value = String(Math.round(S.foreman * 100));
-        setText(lab, S.foreman > 0 ? `Foreman: collectors work only while heap ≥ ${fmtPct(S.foreman)}` : 'Foreman: off (collectors always work)');
-      });
-      ctl.append(h('div', { class: 'foreman' }, lab, range));
-    }
-    if (S.meta.perks.autoburrow) ctl.append(this.toggle('Auto-dig Burrows', () => E.autoOn(S, 'burrow'), (v) => E.setAuto(S, 'burrow', null, v)));
-    if (S.meta.perks.autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
-    card.append(ctl);
-    return card;
-  }
-
   upgradeRow(b, u) {
     const S = this.S;
     // Levels to buy in the current mode: ×10/×100 stop at the level cap, Max buys what you can afford.
@@ -838,63 +960,6 @@ export class UI {
     });
   }
 
-  buildCard(b) {
-    const S = this.S;
-    const def = BUILDINGS[b];
-    return h('div', { class: 'card new', id: `card-${b}` },
-      h('div', { class: 'card-title' }, h('span', { class: 'title-name' }, portrait(b), def.name), h('span', { class: 'tag-new' }, 'NEW')),
-      h('p', { class: 'muted' }, def.desc),
-      this.buyButton({
-        label: `Build ${def.name}`,
-        cost: () => fmt(def.buildCost),
-        price: () => def.buildCost,
-        check: () => E.checkBuild(S, b),
-        onBuy: () => E.build(S, b),
-      }));
-  }
-
-  unitCard(b) {
-    const S = this.S;
-    const def = BUILDINGS[b];
-    const card = h('div', { class: 'card', id: `card-${b}` });
-    const count = h('span', { class: 'count' });
-    const line = h('p', { class: 'unit-line' });
-    this.updaters.push(() => {
-      setText(count, `×${S.b[b].count}`);
-      setText(line, `Each ${def.unit}: ${UNIT_LINE[b](this.st)}`);
-    });
-    card.append(h('div', { class: 'card-title' }, h('span', { class: 'title-name' }, portrait(b), def.name), count), h('p', { class: 'muted' }, def.desc), line);
-    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxHires(S, b)) : this.buyN);
-    card.append(this.buyButton({
-      label: () => `Hire ${def.unit}${n() > 1 ? ` ×${n()}` : ''}`,
-      cost: () => `${fmt(E.hireCostN(S, b, n()))} + ${n()} Nub${n() > 1 ? 's' : ''}`,
-      price: () => E.hireCostN(S, b, n()),
-      extra: () => hireDelta(S, b, n()),
-      check: () => E.checkHire(S, b, n()),
-      onBuy: () => E.hire(S, b, n()),
-    }));
-    for (const u of def.upgrades) card.append(this.upgradeRow(b, u));
-    if (def.kinship) {
-      const kl = h('ul', { class: 'kinship' });
-      for (const m of def.kinship) {
-        const li = h('li');
-        this.updaters.push(() => {
-          const ok = kin(S, m.id);
-          li.classList.toggle('ok', ok);
-          const desc = spoils(S, m.desc) ? '???: a bonus for a Nub you haven’t met yet' : m.desc;
-          setText(li, `${ok ? '✓' : `${Math.min(S.b[b].count, m.n)}/${m.n}`}  ${desc}`);
-        });
-        kl.append(li);
-      }
-      card.append(h('div', { class: 'kin-title' }, 'Kinship · bonuses for having many'), kl);
-    }
-    const autos = h('div', { class: 'controls' });
-    if (S.meta.perks.autohire) autos.append(this.toggle('Auto-hire', () => E.autoOn(S, 'hire', b), (v) => E.setAuto(S, 'hire', b, v)));
-    if (S.meta.perks.autoup) autos.append(this.toggle('Auto-upgrade', () => E.autoOn(S, 'up', b), (v) => E.setAuto(S, 'up', b, v)));
-    if (autos.childNodes.length) card.append(autos);
-    return card;
-  }
-
   sunspireCard() {
     const S = this.S;
     if (S.ended) {
@@ -926,7 +991,21 @@ export class UI {
         h('button', { class: 'btn', onclick: () => { E.respecHearth(S); this.update(); } }, 'Respec (refund all)'),
         S.meta.perks.autohearth ? this.toggle('Hearth Keeper (auto re-buy)', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)) : null)));
     const grid = h('div', { class: 'grid' });
-    for (const def of HEARTH) {
+    // Items that help a Nub you have come first, then ones for Nubs you haven't hired yet, then
+    // ones you haven't discovered. Each says which Nub it is for.
+    const rank = (def) => {
+      if (spoils(S, def.desc)) return 2;
+      const b = HEARTH_FOR[def.id];
+      return b && !S.b[b].count ? 1 : 0;
+    };
+    const order = HEARTH.map((def, i) => ({ def, i, r: S.hearth[def.id] ? 0 : rank(def) })).sort((a, b) => a.r - b.r || a.i - b.i);
+    for (const { def } of order) {
+      const forB = HEARTH_FOR[def.id];
+      const tag = () => {
+        if (!forB) return '';
+        const who = `${BUILDINGS[forB].unit}s`;
+        return S.b[forB].count ? `For ${who}. ` : `For ${who} (you have none yet). `;
+      };
       const hidden = () => !S.hearth[def.id] && spoils(S, def.desc);
       grid.append(this.buyButton({
         label: () => (hidden() ? '???' : def.name),
@@ -937,7 +1016,7 @@ export class UI {
         maxedLabel: 'OWNED',
         check: () => (hidden() ? { ok: false, code: E.LOCKED, reason: 'Revealed later' } : E.checkHearth(S, def.id)),
         onBuy: () => (hidden() ? { ok: false, code: E.LOCKED, reason: 'Revealed later' } : E.buyHearth(S, def.id)),
-        extra: () => (hidden() ? 'Something you haven’t discovered yet.' : def.desc),
+        extra: () => (hidden() ? 'Something you haven’t discovered yet.' : `${tag()}${def.desc}`),
       }));
     }
     wrap.append(grid);
@@ -945,6 +1024,34 @@ export class UI {
   }
 
   // -------------------------------------------------------------- stars (prestige)
+  // Plain numbers for the Rekindle decision: what you get now, what waiting one Thaw gives and
+  // roughly how long that takes, and what the Starlight would buy.
+  rekindleText() {
+    const S = this.S;
+    const have = `You have ${fmt(S.meta.starlight)} ✦.`;
+    if (S.thaw < REKINDLE_MIN_THAW) return `${have} Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle for +${E.rekindleGain({ thaw: REKINDLE_MIN_THAW })} ✦.`;
+    const gain = E.rekindleGain(S);
+    let wait = '';
+    if (S.thaw < MAX_THAW) {
+      const eta = S.rate.wps > 0 ? (thawThreshold(S.thaw) - S.warmth) / S.rate.wps : Infinity;
+      const when = Number.isFinite(eta) && eta < 360000 ? `, about ${fmtTime(Math.max(1, eta))} away` : '';
+      wait = ` Waiting for Thaw ${S.thaw + 1}: +${E.rekindleGain({ thaw: S.thaw + 1 })} ✦${when}.`;
+    }
+    // Cheapest next levels first, as far as the Starlight goes.
+    let budget = S.meta.starlight + gain;
+    const buys = [];
+    const opts = PERKS.filter((d) => E.perkVisible(S, d) && (S.meta.perks[d.id] || 0) < d.max)
+      .map((d) => ({ name: d.name, cost: E.perkCost(d, S.meta.perks[d.id] || 0) }))
+      .sort((a, b) => a.cost - b.cost);
+    for (const o of opts) {
+      if (o.cost > budget) break;
+      budget -= o.cost;
+      buys.push(o.name);
+    }
+    const shop = buys.length ? ` That would buy ${buys.slice(0, 3).join(', ')}${buys.length > 3 ? ` and ${buys.length - 3} more` : ''}.` : '';
+    return `${have} Rekindle now: +${gain} ✦.${wait}${shop}`;
+  }
+
   tab_stars() {
     const S = this.S;
     const wrap = h('div', { class: 'stars' });
@@ -954,10 +1061,7 @@ export class UI {
       const ok = E.checkRekindle(S);
       btn.disabled = !ok.ok;
       setText(btn, ok.ok ? `Rekindle now: +${E.rekindleGain(S)} ✦` : ok.reason);
-      const next = S.thaw < REKINDLE_MIN_THAW
-        ? ` Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle (worth +${E.rekindleGain({ thaw: REKINDLE_MIN_THAW })} ✦).`
-        : S.thaw < MAX_THAW ? ` Reaching Thaw ${S.thaw + 1} first would give +${E.rekindleGain({ thaw: S.thaw + 1 })} ✦.` : '';
-      setText(info, `Starlight: ${fmt(S.meta.starlight)} (earned ${fmt(S.meta.starlightEarned)} over ${S.meta.runs} run${S.meta.runs > 1 ? 's' : ''}). Rekindling grants 2×(1²+2²+…+T²) Starlight for the Thaw T you reached.${next}`);
+      setText(info, this.rekindleText());
     });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '✦ Rekindle'),
       h('p', { class: 'muted' }, 'Start a new winter. You lose cinders, units, Burrows, upgrades, buildings, Thaws and Hearth choices. You keep Starlight, Constellation perks, stats and settings.'),
@@ -1025,7 +1129,7 @@ export class UI {
       ['Damage dealt', () => fmt(S.stats.damage)],
       ['Your pokes', () => fmtInt(S.stats.pokes)],
       ['Sunmotes caught', () => fmtInt(S.stats.sunmotes)],
-      ['Cinders delivered / burned / lost (this run)', () => `${fmt(S.acc.deposited)} / ${fmt(S.acc.burned)} / ${fmt(S.acc.lost)}`],
+      ['Cinders delivered / burned / spilled (this run)', () => `${fmt(S.acc.deposited)} / ${fmt(S.acc.burned)} / ${fmt(S.acc.lost)}`],
       ['Offline time credited', () => fmtTime(S.stats.offlineTime)],
       ['Nubs', () => `${totalNubs(S)} (${idleNubs(S)} idle)`],
       ['Damage per second (units)', () => fmt(this.st.dps)],
@@ -1274,7 +1378,7 @@ export class UI {
       { title: 'Leftovers keep you warm', body: [
         flow('Heap burns', 'Warmth', 'Thaw'),
         p('Cinders left on the heap slowly burn. That warms the ground: fill the Warmth bar at the top and the valley Thaws.'),
-        p('Each Thaw makes new cinders worth 3× more and opens up something new. So you balance two things: collect cinders to spend, or let them burn to move toward spring.'),
+        p('A full heap burns fastest, so keeping it topped up moves you toward spring. Whatever spills over is spare: more Gatherers turn it into money. Each Thaw makes new cinders worth 3× more and opens up something new.'),
       ] },
       { title: 'Bring back the sun', body: [
         flow(`${MAX_THAW} Thaws`, 'Spring', '☀ Sunspire'),
@@ -1284,7 +1388,7 @@ export class UI {
       { title: 'Words you will see', glossary: true, body: [
         h('dl', { class: 'g-terms' }, ...[
           ['Cinders', 'Your money. They only count once delivered to the Hoard.'],
-          ['Heap', 'Where cinders land. When it is full, new cinders spill off and are lost.'],
+          ['Heap', 'Where cinders land. A full heap burns fastest; extra cinders spill off unless Gatherers carry them home.'],
           ['Warmth', 'The top bar. Fills as the heap burns. Full Warmth = a Thaw.'],
           ['Thaw', 'A step toward spring: cinders worth 3× more, and something new opens up.'],
           ['Nubs, Burrows', 'Your workers. Each Burrow houses 2. Hiring gives an idle Nub a job.'],
@@ -1519,7 +1623,7 @@ export class UI {
 
   focusBuilding(b) {
     if (this.tab !== 'village') this.setTab('village');
-    if (b !== 'sunspire' && this.villageList().some((x) => x.b === b)) this.selectBuilding(b);
+    if (b !== 'sunspire' && this.villageList().some((x) => x.b === b && x.kind !== 'locked')) this.selectBuilding(b);
     const el = document.getElementById(`card-${b}`);
     if (el) {
       el.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });

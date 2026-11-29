@@ -22,6 +22,7 @@ export function unitAnchor(u) {
   }
 }
 const TAU = Math.PI * 2;
+const TEXT_SCALE = 2; // floating damage / delivery numbers: the 3×5 font at 2× so they read at a glance
 const rnd = Math.random;
 
 export class Renderer {
@@ -1033,7 +1034,7 @@ export class Renderer {
       if (tx.life >= tx.max) continue;
       const y = tx.y - tx.life * 14;
       g.globalAlpha = Math.min(1, (1 - tx.life / tx.max) * 2);
-      drawPixelText(g, tx.str, tx.x, y, tx.color);
+      drawPixelText(g, tx.str, tx.x, y, tx.color, TEXT_SCALE);
       this.texts[w++] = tx;
     }
     this.texts.length = w;

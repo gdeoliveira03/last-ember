@@ -70,7 +70,7 @@ export const BUILDINGS = {
     buildCost: 0,
     upgrades: [
       { id: 'stick', name: 'Pointy Stick', base: 15, growth: 1.6, max: [8, 4], desc: 'Your own pokes hit harder.' },
-      { id: 'pit', name: 'Deeper Pit', base: 60, growth: 1.75, max: [12, 8], desc: 'The heap holds more before cinders spill off and are lost.' },
+      { id: 'pit', name: 'Deeper Pit', base: 60, growth: 1.75, max: [12, 8], desc: 'A bigger heap: it holds and burns more at once (more Warmth).' },
       { id: 'polish', name: 'Polish', base: 400, growth: 2.4, max: [3, 2], desc: 'Every delivered cinder is worth 15% more.' },
     ],
   },
@@ -167,7 +167,7 @@ export const BUILDINGS = {
     ],
     kinship: [
       { n: 10, id: 'kite10', desc: 'Updraft: Kiters drop 10% less' },
-      { n: 25, id: 'kite25', desc: 'Sky Lanes: the heap holds 25% more' },
+      { n: 25, id: 'kite25', desc: 'Sky Lanes: the heap holds 25% more (more Warmth)' },
     ],
   },
   dig: {
@@ -243,7 +243,7 @@ export const UNIT = {
 export const HEARTH = [
   { id: 'molten', name: 'Molten Skulls', cost: 1, desc: 'Bonkers hit twice as hard while the Ember is hot (Heat 50+).' },
   { id: 'deep', name: 'Deep Pockets', cost: 1, desc: 'Haulers carry twice as much.' },
-  { id: 'bigheap', name: 'Bottomless Pit', cost: 1, desc: 'The heap holds twice as much.' },
+  { id: 'bigheap', name: 'Bottomless Pit', cost: 1, desc: 'The heap holds twice as much, so a full heap burns twice the Warmth.' },
   { id: 'emberheart', name: 'Ember Heart', cost: 2, desc: 'The burning heap makes 50% more Warmth.' },
   { id: 'frostbite', name: 'Frostbite', cost: 1, desc: 'The Ember can be chilled twice as much, and cracks hit 50% harder.' },
   { id: 'huddle', name: 'Big Huddle', cost: 2, desc: 'Huddle doubled: every Nub you house makes all Nubs work 2% harder.' },

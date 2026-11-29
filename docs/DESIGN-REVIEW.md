@@ -18,6 +18,11 @@ needs your approval (and a re-tune with `tools/tune.js`).
 - Stats tab showed a stray "null" under split times.
 - Intro no longer quotes a play time.
 
+## Done after the review
+
+- Village roster (2.1), overflow reframed as normal (1.1, UI part), Rekindle in plain numbers
+  (1.5), Hearth items tagged by Nub, hire previews show "<1%", bigger floating numbers.
+
 ## 1. Core loop and economy
 
 ### 1.1 Overflow is the normal state, but the game presents it as failure (high)

@@ -38,8 +38,9 @@ const G = {
 
 const textCache = new Map();
 
-/** Draws text with a 1px dark outline, via a small cache of pre-rendered labels. */
-export function drawPixelText(ctx, text, x, y, color) {
+/** Draws text with a 1px dark outline, via a small cache of pre-rendered labels. `scale` is a
+ *  whole-number pixel multiplier (nearest-neighbour), so the pixel font stays crisp. */
+export function drawPixelText(ctx, text, x, y, color, scale = 1) {
   const key = `${color}|${text}`;
   let c = textCache.get(key);
   if (!c) {
@@ -52,8 +53,9 @@ export function drawPixelText(ctx, text, x, y, color) {
     if (textCache.size > 400) textCache.delete(textCache.keys().next().value);
     textCache.set(key, c);
   }
-  ctx.drawImage(c, Math.round(x - c.width / 2), Math.round(y) - 1);
-  return c.width - 2;
+  const s = Math.max(1, Math.round(scale));
+  ctx.drawImage(c, Math.round(x - (c.width * s) / 2), Math.round(y) - s, c.width * s, c.height * s);
+  return (c.width - 2) * s;
 }
 
 function renderText(ctx, text, x, y, color, outline = 'rgba(0,0,0,0.65)') {
