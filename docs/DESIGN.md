@@ -129,6 +129,11 @@ Diggers, Rollers, Wisps → **Rekindle** (first available at Thaw 3) → the Sun
 * **Overflow is normal**: a full heap burns fastest, so the HUD shows "Heap full · burning fastest" in warm colours, and the flow line, Stats and glossary say "spilled" rather than "lost".
 * **Rekindle in plain numbers**: the Stars tab says what Rekindling gives now, what waiting one Thaw gives and roughly how long that takes, and which perks the Starlight would buy.
 * **Hearth**: each item says which Nub it helps; items for Nubs you have sort first.
+* **One tab at a time**: a second open tab takes over; the first saves, sends its save in the handoff message (localStorage can reach another tab's process late), pauses and shows "Play here". A paused tab neither simulates nor saves, and resuming reloads the newest save first.
+* **Quiet in the background**: audio is suspended while the tab is hidden or paused. Options has master, music and effects volume.
+* **Hold to buy**: holding any buy button keeps buying (after 0.4 s, about 9 per second) and stops when it can't buy; the release doesn't buy an extra one.
+* **Automation hub**: once any automation perk is owned, the Village shows every automation switch in one card with All on / All off (per-Nub switches stay in each row). **Buy all affordable upgrades** sits in each open row (cheapest first) unless that row is automated.
+* **Remembered places**: each tab keeps its scroll position. The browser tab title shows progress ("Thaw 4 · 63% · Last Ember"). The Stats tab lists recent events (Thaws, unlocks, Kinship, Sunmote gifts) from this session. The Warmth and Heap bars open their explanation on click or tap, like the chips.
 * **Floating numbers** (damage, deliveries) use the 3×5 pixel font at 2× so they read at a glance.
 * **Plain language**: descriptions say what changes for the player in everyday words ("Haulers carry more per trip"); the live preview carries the exact numbers with a plain label ("27 → 34 carried per trip"). Game terms (Heat, Chill, Huddle, Kinship…) are explained in the glossary.
 * **Buy modes** ×1 / ×10 / ×100 / Max apply to hires, Burrows and upgrades (bulk upgrades cost exactly the sum of single levels).

@@ -46,6 +46,36 @@ function portrait(type, cls = 'portrait') {
   return c;
 }
 
+// Press and hold a buy button to keep buying (after a short delay), like holding the Ember.
+// `step` buys once and returns false to stop (refused, maxed, or the row was rebuilt).
+function holdToRepeat(btn, step) {
+  let timer = null;
+  let repeated = false;
+  const stop = () => {
+    clearTimeout(timer);
+    clearInterval(timer);
+    timer = null;
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    repeated = false;
+    stop();
+    timer = setTimeout(() => {
+      timer = setInterval(() => {
+        if (!btn.isConnected || !step()) return stop();
+        repeated = true;
+      }, 110);
+    }, 420);
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(ev, stop);
+  // The click that ends a hold must not buy one more.
+  btn.addEventListener('click', (e) => {
+    if (!repeated) return;
+    repeated = false;
+    e.stopImmediatePropagation();
+  }, true);
+}
+
 function setText(el, txt) {
   if (el._t !== txt) {
     el._t = txt;
@@ -257,6 +287,8 @@ export class UI {
     this.tab = 'village';
     this.buyN = 1;
     this.vopen = null; // roster row expanded in the Village tab
+    this.scrollMem = {};
+    this.events = []; // recent events (Stats tab), newest first
     this.goalTarget = undefined;
     this.sig = '';
     this.updaters = [];
@@ -346,8 +378,8 @@ export class UI {
       h('div', { class: 'hud-left' }, el.cinders, el.cps, el.chips),
       h('div', { class: 'hud-mid' },
         el.thawName,
-        h('div', { class: 'bar', title: 'Warmth: fills as cinders burn on the heap. When full, the ground Thaws.' }, el.warmFill, el.warmText),
-        h('div', { class: 'bar', title: 'Heap: a full heap burns fastest (most Warmth). Extra cinders spill off unless Gatherers carry them home first.' }, el.heapFill, el.heapText)),
+        this.hudBar('Warmth: fills as cinders burn on the heap. When full, the ground Thaws.', el.warmFill, el.warmText),
+        this.hudBar('Heap: a full heap burns fastest (most Warmth). Extra cinders spill off unless Gatherers carry them home first.', el.heapFill, el.heapText)),
       el.flow,
       el.right = h('div', { class: 'hud-right' }, el.buffs, el.rek),
     );
@@ -465,11 +497,12 @@ export class UI {
   }
 
   setTab(t) {
+    this.scrollMem[this.tab] = this.body.scrollTop; // each tab keeps its scroll position
     this.tab = t;
     this.S.hints[`seen_${t}`] = true;
     this.sig = '';
     this.update(true);
-    this.body.scrollTop = 0;
+    this.body.scrollTop = this.scrollMem[t] || 0;
   }
 
   rebuild() {
@@ -502,6 +535,7 @@ export class UI {
     for (const u of this.updaters) u();
     this.updateHint();
     this.updateGoal();
+    this.updateTitle();
   }
 
   // What the player has of each currency, and how fast it grows (per second; 0 if it
@@ -534,6 +568,14 @@ export class UI {
       if (r && !r.ok) this.o.audio.error();
       this.update();
     } }, h('span', { class: 'b-top' }, name, costEl, badge), ex, why, prog);
+    holdToRepeat(btn, () => {
+      if (!check().ok) return false;
+      const r = onBuy();
+      if (!r || !r.ok) return false;
+      flashOnce(btn, 'bought');
+      this.update();
+      return true;
+    });
     let state = '';
     // Rows that are already maxed when the tab is built drop their status line (they stay maxed
     // until a Thaw, which rebuilds the tab). Rows that become maxed later keep their height, so
@@ -659,6 +701,14 @@ export class UI {
       if (r && !r.ok) this.o.audio.error();
       this.update();
     } });
+    holdToRepeat(btn, () => {
+      if (!check().ok) return false;
+      const r = onBuy();
+      if (!r || !r.ok) return false;
+      flashOnce(btn, 'bought');
+      this.update();
+      return true;
+    });
     let state = '';
     this.updaters.push(() => {
       const r = check();
@@ -694,6 +744,8 @@ export class UI {
     wrap.append(h('div', { class: 'buy-mode' }, h('span', {}, 'Buy'),
       ...modes.map((m) => h('button', { class: `chipbtn${this.buyN === m ? ' active' : ''}`, onclick: () => { this.buyN = m; this.update(); } }, m === 'max' ? 'Max' : `×${m}`))));
     if (S.thaw >= MAX_THAW || S.ended) wrap.append(this.sunspireCard());
+    const hub = this.autoHub();
+    if (hub) wrap.append(hub);
     wrap.append(this.nubBar());
 
     const list = this.villageList();
@@ -719,6 +771,34 @@ export class UI {
     return wrap;
   }
 
+  // Every automation switch in one place (per-Nub switches stay in each row for fine control).
+  autoHub() {
+    const S = this.S;
+    const P = S.meta.perks;
+    const ALL_UP = Object.keys(BUILDINGS);
+    const items = [];
+    if (P.autopoke) items.push(['Poking Pal', () => E.autoOn(S, 'poke'), (v) => E.setAuto(S, 'poke', null, v)]);
+    if (P.autosun) items.push(['Sunmote Snare', () => E.autoOn(S, 'sun'), (v) => E.setAuto(S, 'sun', null, v)]);
+    if (P.autoburrow) items.push(['Dig Burrows', () => E.autoOn(S, 'burrow'), (v) => E.setAuto(S, 'burrow', null, v)]);
+    if (P.autohearth) items.push(['Hearth Keeper', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)]);
+    if (P.autohire) items.push(['Hire (all Nubs)', () => UNIT_TYPES.every((b) => E.autoOn(S, 'hire', b)), (v) => UNIT_TYPES.forEach((b) => E.setAuto(S, 'hire', b, v))]);
+    if (P.autoup) items.push(['Upgrades (all)', () => ALL_UP.every((b) => E.autoOn(S, 'up', b)), (v) => ALL_UP.forEach((b) => E.setAuto(S, 'up', b, v))]);
+    if (!items.length) return null;
+    const all = (v) => {
+      for (const it of items) it[2](v);
+      this.update(true);
+    };
+    return h('div', { class: 'card autohub' },
+      h('div', { class: 'card-title' }, h('span', {}, 'Automation'),
+        h('span', { class: 'row' },
+          h('button', { class: 'btn small', type: 'button', onclick: () => all(true) }, 'All on'),
+          h('button', { class: 'btn small', type: 'button', onclick: () => all(false) }, 'All off'))),
+      h('div', { class: 'autogrid' }, ...items.map(([label, get, set]) => this.toggle(label, get, (v) => {
+        set(v);
+        this.update(true);
+      }))));
+  }
+
   // Idle Nubs gate every hire, so they and the Dig Burrow button sit at the top.
   nubBar() {
     const S = this.S;
@@ -741,7 +821,6 @@ export class UI {
       bar.classList.toggle('empty', idle === 0);
     });
     bar.append(h('div', { class: 'nb-text' }, info, sub), dig);
-    if (S.meta.perks.autoburrow) bar.append(this.toggle('Auto', () => E.autoOn(S, 'burrow'), (v) => E.setAuto(S, 'burrow', null, v), 'Auto-dig Burrows'));
     return bar;
   }
 
@@ -815,6 +894,29 @@ export class UI {
     return row;
   }
 
+  // "Buy all upgrades": cheapest affordable level first, repeated until nothing is affordable.
+  buyAllButton(b) {
+    const S = this.S;
+    const ups = BUILDINGS[b].upgrades;
+    const affordable = () => ups.filter((u) => E.checkUpgrade(S, b, u.id).ok);
+    return this.actButton({
+      name: `${BUILDINGS[b].name} upgrades`,
+      label: () => `Buy all affordable upgrades (${affordable().length})`,
+      check: () => (affordable().length ? { ok: true } : { ok: false, code: E.FUNDS, reason: 'Nothing affordable right now' }),
+      onBuy: () => {
+        let n = 0;
+        for (let guard = 0; guard < 500; guard++) {
+          const list = affordable();
+          if (!list.length) break;
+          const cheapest = list.reduce((x, y) => (E.upgradeCost(x, S.b[b].up[x.id] || 0) <= E.upgradeCost(y, S.b[b].up[y.id] || 0) ? x : y));
+          if (!E.buyUpgrade(S, b, cheapest.id).ok) break;
+          n++;
+        }
+        return n ? { ok: true } : { ok: false, reason: 'Nothing affordable right now' };
+      },
+    });
+  }
+
   rosterBody(b, kind) {
     const S = this.S;
     const def = BUILDINGS[b];
@@ -828,6 +930,7 @@ export class UI {
       setText(next, `Next hire: ${hireDelta(S, b, n())}`);
     });
     body.append(line, next);
+    if (!(S.meta.perks.autoup && E.autoOn(S, 'up', b))) body.append(h('div', { class: 'buyall' }, this.buyAllButton(b)));
     for (const u of def.upgrades) body.append(this.upgradeRow(b, u));
     if (def.kinship) {
       const kl = h('ul', { class: 'kinship' });
@@ -853,6 +956,7 @@ export class UI {
   hoardBody() {
     const S = this.S;
     const body = h('div', { class: 'rr-body', id: 'rb-hoard' }, h('p', { class: 'muted' }, BUILDINGS.hoard.desc));
+    if (!(S.meta.perks.autoup && E.autoOn(S, 'up', 'hoard'))) body.append(h('div', { class: 'buyall' }, this.buyAllButton('hoard')));
     for (const u of BUILDINGS.hoard.upgrades) body.append(this.upgradeRow('hoard', u));
     const ctl = h('div', { class: 'controls' });
     if (S.meta.perks.autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
@@ -1079,10 +1183,6 @@ export class UI {
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '✦ Rekindle'),
       h('p', { class: 'muted' }, 'Start a new winter. You lose cinders, units, Burrows, upgrades, buildings, Thaws and Hearth choices. You keep Starlight, Constellation perks, stats and settings.'),
       info, btn));
-    const autos = h('div', { class: 'controls' });
-    if (S.meta.perks.autopoke) autos.append(this.toggle('Poking Pal active', () => E.autoOn(S, 'poke'), (v) => E.setAuto(S, 'poke', null, v)));
-    if (S.meta.perks.autosun) autos.append(this.toggle('Sunmote Snare active', () => E.autoOn(S, 'sun'), (v) => E.setAuto(S, 'sun', null, v)));
-    if (autos.childNodes.length) wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Automation'), autos));
     const groups = [['auto', 'Automation: old chores, done for you'], ['start', 'Head start'], ['mult', 'Constellations (multipliers)']];
     for (const [cat, title] of groups) {
       const grid = h('div', { class: 'grid' });
@@ -1131,6 +1231,17 @@ export class UI {
   tab_stats() {
     const S = this.S;
     const wrap = h('div', { class: 'stats' });
+    const log = h('ol', { class: 'evlog' });
+    this.updaters.push(() => {
+      const now = Date.now();
+      const key = `${this.events.length}|${this.events[0]?.at}|${Math.floor(now / 30000)}`;
+      if (log._k === key) return;
+      log._k = key;
+      log.replaceChildren(...(this.events.length ? this.events.map((e) => h('li', { class: e.kind || '' },
+        h('span', { class: 'ev-when' }, now - e.at < 60000 ? 'just now' : `${fmtTime((now - e.at) / 1000)} ago`), h('span', {}, e.text)))
+        : [h('li', { class: 'muted' }, 'Thaws, unlocks, Kinship bonuses and Sunmote gifts from this session show up here.')]));
+    });
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Recent events'), log));
     const dl = h('dl');
     const rows = [
       ['Time played', () => fmtClock(S.stats.playTime)],
@@ -1178,6 +1289,14 @@ export class UI {
       st.volume = Number(vol.value) / 100;
       apply();
     });
+    const slider = (label, key) => {
+      const r = h('input', { type: 'range', min: '0', max: '100', step: '1', value: String(Math.round(st[key] * 100)), 'aria-label': label });
+      r.addEventListener('input', () => {
+        st[key] = Number(r.value) / 100;
+        apply();
+      });
+      return h('label', { class: 'opt' }, h('span', {}, label), r);
+    };
     const sel = (label, key, opts) => {
       const s = h('select', { 'aria-label': label }, ...opts.map(([v, l]) => h('option', { value: v, selected: st[key] === v ? true : null }, l)));
       s.addEventListener('change', () => {
@@ -1188,7 +1307,9 @@ export class UI {
     };
     const wrap = h('div', { class: 'options' });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Audio & display'),
-      h('label', { class: 'opt' }, h('span', {}, 'Volume'), vol),
+      h('label', { class: 'opt' }, h('span', {}, 'Master volume'), vol),
+      slider('Music volume', 'musicVol'),
+      slider('Effects volume', 'sfxVol'),
       this.toggle('Sound effects', () => st.sfx, (v) => { st.sfx = v; apply(); }),
       this.toggle('Music', () => st.music, (v) => { st.music = v; apply(); }),
       this.toggle('Screen shake', () => st.shake, (v) => { st.shake = v; apply(); }),
@@ -1328,7 +1449,14 @@ export class UI {
     return close;
   }
 
+  logEvent(text, kind) {
+    this.events.unshift({ at: Date.now(), text, kind });
+    if (this.events.length > 30) this.events.length = 30;
+  }
+
   toast(msg, kind = '') {
+    if (kind === 'thaw') this.logEvent(`Thaw ${msg.level}: ${msg.name} · ${msg.sub}`, 'thaw');
+    else if (msg !== 'Saved') this.logEvent(msg, kind);
     if (this.heldToasts) {
       this.heldToasts.push([msg, kind]);
       return;
@@ -1632,6 +1760,51 @@ export class UI {
     if (y + hgt > view.height - 4) y = clientY - view.top - hgt - 12;
     el.style.left = `${Math.max(4, x)}px`;
     el.style.top = `${Math.max(4, y)}px`;
+  }
+
+  updateTitle() {
+    const S = this.S;
+    let t;
+    if (this.pausedEl && !this.pausedEl.hidden) t = 'Paused · Last Ember';
+    else if (S.ended) t = 'Spring · Last Ember';
+    else if (S.thaw >= MAX_THAW) t = 'Spring · build the Sunspire · Last Ember';
+    else t = `Thaw ${S.thaw} · ${Math.floor(Math.min(0.999, S.warmth / thawThreshold(S.thaw)) * 100)}% · Last Ember`;
+    if (document.title !== t) document.title = t;
+  }
+
+  // Another tab took the game: a full-screen notice with "Play here" (not dismissable otherwise).
+  showPaused(onResume) {
+    if (!this.pausedEl) {
+      this.pausedEl = h('div', { class: 'paused', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'paused-title' });
+      document.body.append(this.pausedEl);
+    }
+    const el = this.pausedEl;
+    const btn = h('button', { class: 'btn primary', type: 'button', onclick: () => {
+      el.hidden = true;
+      onResume();
+    } }, 'Play here');
+    el.replaceChildren(h('div', { class: 'paused-box' },
+      h('h2', { id: 'paused-title' }, 'Paused'),
+      h('p', {}, 'Last Ember is open in another tab. To keep your save safe, only one tab plays at a time. This tab saved and paused.'),
+      btn));
+    el.hidden = false;
+    this.updateTitle();
+    setTimeout(() => btn.focus(), 30);
+  }
+
+  // HUD bars explain themselves on click or tap too (title tooltips don't work on touch).
+  hudBar(text, fill, label) {
+    const bar = h('div', {
+      class: 'bar', title: text, role: 'button', tabindex: '0', 'aria-label': text,
+      onclick: () => this.chipPop(bar, text),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.chipPop(bar, text);
+        }
+      },
+    }, fill, label);
+    return bar;
   }
 
   // A small explanation popover under a HUD chip (click again, click elsewhere or Escape closes it).

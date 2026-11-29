@@ -8,6 +8,8 @@ export function defaultSettings() {
     volume: 0.6,
     music: true,
     sfx: true,
+    musicVol: 1,
+    sfxVol: 1,
     particles: 'high',
     numbers: 'short',
     hints: true,
@@ -201,6 +203,8 @@ export function deserialize(data) {
       if (typeof data.settings[k] === typeof d[k]) S.settings[k] = data.settings[k];
     }
     S.settings.volume = Math.max(0, Math.min(1, num(S.settings.volume, d.volume)));
+    S.settings.musicVol = Math.max(0, Math.min(1, num(S.settings.musicVol, d.musicVol)));
+    S.settings.sfxVol = Math.max(0, Math.min(1, num(S.settings.sfxVol, d.sfxVol)));
   }
   if (data.hints && typeof data.hints === 'object') {
     for (const k of Object.keys(data.hints)) if (data.hints[k] === true) S.hints[k] = true;

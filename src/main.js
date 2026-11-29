@@ -10,6 +10,7 @@ import { setNumberMode } from './ui/format.js';
 
 const AUTOSAVE_SEC = 10;
 let resetting = false;
+let paused = false; // another tab has the game; this one neither simulates nor saves
 let uiReady = null; // set once the UI is mounted, so save() can report to it
 let loadProblem = null;
 
@@ -48,9 +49,10 @@ renderer.onPalette = (p) => {
   stage.style.background = `linear-gradient(${p.sky0} 0%, ${p.sky1} 49.9%, ${p.dirt2} 50.1%, ${p.dirt2} 100%)`;
 };
 const audio = new Audio();
+audio.hold('hidden', document.visibilityState === 'hidden');
 
 function save() {
-  if (resetting) return false;
+  if (resetting || paused) return false;
   S.savedAt = Date.now();
   let ok = true;
   try {
@@ -150,6 +152,11 @@ let saveT = 0;
 const perf = { frames: 0, workMs: 0, maxMs: 0 };
 
 function frame(now) {
+  if (paused) {
+    last = now;
+    requestAnimationFrame(frame);
+    return;
+  }
   const t0 = performance.now();
   let dt = (now - last) / 1000;
   last = now;
@@ -195,7 +202,66 @@ requestAnimationFrame(frame);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') save();
+  audio.hold('hidden', document.visibilityState === 'hidden'); // a background tab stays quiet
 });
+
+// ---------------------------------------------------------------- one tab at a time
+// Two open tabs would overwrite each other's saves. The newest tab takes over: the other one
+// saves at once, pauses, sends its save along with the reply, and offers "Play here", which
+// hands control back the same way. The save travels in the message because localStorage
+// writes can reach another tab's process a moment late.
+const TAB_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+let channel = null;
+try {
+  channel = new BroadcastChannel('lastember');
+} catch {
+  channel = null;
+}
+function claimGame() {
+  channel?.postMessage({ type: 'hello', id: TAB_ID });
+}
+function pauseHere() {
+  save();
+  paused = true;
+  audio.hold('paused', true);
+  ui.showPaused(() => {
+    // Continue from the newest save (the other tab saved when it paused or closed), then claim
+    // the game; if the other tab is still open it saves again and we reload once more.
+    reloadFromSave();
+    paused = false;
+    audio.hold('paused', false);
+    claimGame();
+  });
+}
+function reloadFromSave(data) {
+  let next = null;
+  if (data) {
+    try {
+      next = deserialize(data);
+    } catch {
+      next = null;
+    }
+  }
+  if (!next) next = readSave();
+  if (next) {
+    replaceState(next);
+    ui.sig = '';
+    ui.update(true);
+  }
+}
+if (channel) {
+  channel.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.id === TAB_ID) return;
+    if (m.type === 'hello' && !paused) {
+      pauseHere();
+      channel.postMessage({ type: 'saved', id: TAB_ID, to: m.id, data: serialize(S) });
+    } else if (m.type === 'saved' && m.to === TAB_ID && !paused) {
+      reloadFromSave(m.data);
+    }
+  };
+  claimGame();
+}
 window.addEventListener('pagehide', save);
 window.addEventListener('beforeunload', save);
 

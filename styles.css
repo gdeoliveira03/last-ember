@@ -191,6 +191,31 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .stoke-lab { font-size: var(--fs-sm); color: var(--text); }
 .stoke input[type='range'] { width: 100%; accent-color: var(--ember); }
 
+/* Hold-to-buy: no text selection or callout menu while holding a buy button on touch. */
+.buy, .act { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.bar[role='button'] { cursor: help; }
+.buyall { margin: var(--sp-3) 0 var(--sp-2); }
+.buyall .act { width: 100%; text-align: center; }
+/* Automation hub (Village) */
+.autohub .card-title .row { display: flex; gap: var(--sp-3); }
+.autogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--sp-2) var(--sp-5); }
+.autogrid .toggle { font-size: var(--fs-sm); }
+/* Recent events (Stats) */
+.evlog { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); font-size: var(--fs-sm); max-height: 240px; overflow-y: auto; }
+.evlog li { display: grid; grid-template-columns: 64px 1fr; gap: var(--sp-4); line-height: 1.35; }
+.evlog li.muted { display: block; }
+.ev-when { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-top: 1px; }
+.evlog li.thaw span:last-child, .evlog li.big span:last-child { color: var(--ember2); }
+.evlog li.kin span:last-child { color: var(--good); }
+.evlog li.star span:last-child { color: var(--star); }
+.evlog li.gold span:last-child { color: #ffe9a8; }
+/* Another tab has the game */
+.paused { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(4, 2, 8, 0.82); }
+.paused[hidden] { display: none; }
+.paused-box { width: min(92vw, 420px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 20px; text-align: center; }
+.paused-box h2 { margin: 0 0 8px; color: var(--ember2); }
+.paused-box p { margin: 0 0 16px; line-height: 1.45; }
+
 /* Valley tooltip (hover a Nub or building; tap a Nub on touch) and Nub portraits. */
 #tip { position: absolute; z-index: 5; max-width: 260px; padding: var(--sp-4) var(--sp-5); background: rgba(16, 12, 24, 0.94); border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.4; color: var(--text); pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: var(--sp-2); }
 #tip[hidden] { display: none; }

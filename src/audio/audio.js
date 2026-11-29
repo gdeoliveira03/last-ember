@@ -6,6 +6,9 @@ export class Audio {
     this.volume = 0.6;
     this.sfxOn = true;
     this.musicOn = true;
+    this.musicVol = 1;
+    this.sfxVol = 1;
+    this.held = {}; // reasons to keep the AudioContext suspended (tab hidden, paused)
     this.thaw = 0;
     this.budget = 0; // sfx rate limiting
     this.last = {};
@@ -17,14 +20,26 @@ export class Audio {
     this.volume = s.volume;
     this.sfxOn = s.sfx;
     this.musicOn = s.music;
+    this.musicVol = s.musicVol ?? 1;
+    this.sfxVol = s.sfxVol ?? 1;
     if (this.master) this.master.gain.setTargetAtTime(this.volume * 0.5, this.ctx.currentTime, 0.05);
-    if (this.musicBus) this.musicBus.gain.setTargetAtTime(this.musicOn ? 0.5 : 0, this.ctx.currentTime, 0.2);
-    if (this.windGain) this.windGain.gain.setTargetAtTime(this.sfxOn ? 0.05 : 0, this.ctx.currentTime, 0.3);
+    if (this.musicBus) this.musicBus.gain.setTargetAtTime(this.musicOn ? 0.5 * this.musicVol : 0, this.ctx.currentTime, 0.2);
+    if (this.sfx) this.sfx.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.05);
+    if (this.windGain) this.windGain.gain.setTargetAtTime(this.sfxOn ? 0.05 * this.sfxVol : 0, this.ctx.currentTime, 0.3);
+  }
+
+  /** Keep audio silent for a reason (e.g. 'hidden' tab, 'paused' by another tab) until released. */
+  hold(reason, on) {
+    if (on) this.held[reason] = true;
+    else delete this.held[reason];
+    if (!this.ctx) return;
+    if (Object.keys(this.held).length) this.ctx.suspend?.();
+    else if (this.ctx.state === 'suspended') this.ctx.resume?.();
   }
 
   unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx.state === 'suspended' && !Object.keys(this.held).length) this.ctx.resume();
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -55,7 +70,8 @@ export class Audio {
     lp.connect(this.master);
     this.noiseBuf = this.makeNoise(1.5);
     this.startWind();
-    this.setOptions({ volume: this.volume, sfx: this.sfxOn, music: this.musicOn });
+    this.setOptions({ volume: this.volume, sfx: this.sfxOn, music: this.musicOn, musicVol: this.musicVol, sfxVol: this.sfxVol });
+    if (Object.keys(this.held).length) this.ctx.suspend?.();
   }
 
   makeNoise(sec) {
