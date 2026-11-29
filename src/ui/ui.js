@@ -1253,7 +1253,6 @@ export class UI {
       ['Damage dealt', () => fmt(S.stats.damage)],
       ['Your pokes', () => fmtInt(S.stats.pokes)],
       ['Sunmotes caught', () => fmtInt(S.stats.sunmotes)],
-      ['Cinders delivered / burned / spilled (this run)', () => `${fmt(S.acc.deposited)} / ${fmt(S.acc.burned)} / ${fmt(S.acc.lost)}`],
       ['Offline time credited', () => fmtTime(S.stats.offlineTime)],
       ['Nubs', () => `${totalNubs(S)} (${idleNubs(S)} idle)`],
       ['Damage per second (units)', () => fmt(this.st.dps)],
@@ -1264,6 +1263,7 @@ export class UI {
       dl.append(h('dt', {}, k), dd);
     }
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Statistics'), dl));
+    wrap.append(this.splitCard(), this.runsCard());
     const splits = h('ol', { class: 'splits' });
     this.updaters.push(() => {
       const n = S.stats.thawTimes.length + (S.ended ? 1 : 0);
@@ -1274,6 +1274,47 @@ export class UI {
     });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Split times (first reach)'), splits));
     return wrap;
+  }
+
+  // Where this run's landed cinders went: carried home, burned for Warmth, spilled.
+  splitCard() {
+    const S = this.S;
+    const segs = [['dep', 'Carried home'], ['burn', 'Burned (Warmth)'], ['lost', 'Spilled']];
+    const bar = h('div', { class: 'split-bar', 'aria-hidden': 'true' }, ...segs.map(([k]) => h('span', { class: `seg ${k}` })));
+    const legend = h('ul', { class: 'split-legend' }, ...segs.map(([k, label]) => h('li', { class: k }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'lab' }, label), h('span', { class: 'val' }))));
+    this.updaters.push(() => {
+      const v = [S.acc.deposited, S.acc.burned, S.acc.lost];
+      const tot = v[0] + v[1] + v[2];
+      segs.forEach(([k], i) => {
+        const f = tot > 0 ? v[i] / tot : 0;
+        bar.children[i].style.width = `${(f * 100).toFixed(2)}%`;
+        setText(legend.children[i].querySelector('.val'), `${fmt(v[i])} · ${fmtPct(f)}`);
+      });
+    });
+    return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Where this run’s cinders went'), bar, legend);
+  }
+
+  // Every run so far: Thaw reached, how long it took, Starlight earned (older saves only kept times).
+  runsCard() {
+    const S = this.S;
+    const list = h('ol', { class: 'runs' });
+    this.updaters.push(() => {
+      const R = S.meta.rekindles.length;
+      const H = S.meta.history.length;
+      const key = `${R}|${H}|${S.thaw}|${Math.floor((S.stats.playTime - S.runStart) / 30)}|${S.ended ? 1 : 0}`;
+      if (list._k === key) return;
+      list._k = key;
+      const rows = [];
+      for (let i = 0; i < R; i++) {
+        const hi = i - (R - H);
+        const r = hi >= 0 ? S.meta.history[hi] : null;
+        const sec = r ? r.sec : S.meta.rekindles[i] - (i ? S.meta.rekindles[i - 1] : 0);
+        rows.push(h('li', {}, h('span', { class: 'rn' }, `Run ${i + 1}`), h('span', {}, r ? `Thaw ${r.thaw}` : 'Thaw —'), h('span', {}, fmtClock(Math.max(0, sec))), h('span', { class: 'gain' }, r ? `+${fmt(r.gain)} ✦` : '')));
+      }
+      rows.push(h('li', { class: 'now' }, h('span', { class: 'rn' }, `Run ${S.meta.runs}`), h('span', {}, S.ended ? 'Sunspire ☀' : `Thaw ${S.thaw}`), h('span', {}, fmtClock(S.stats.playTime - S.runStart)), h('span', { class: 'gain' }, S.ended ? 'done' : 'now')));
+      list.replaceChildren(...rows);
+    });
+    return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Runs'), list);
   }
 
   // -------------------------------------------------------------- options

@@ -397,6 +397,9 @@ test('Rekindle: grants Σk² starlight, resets the run, keeps meta; perks apply'
   assert.equal(r.gain, starlightFor(4));
   assert.equal(starlightFor(4), 2 * (1 + 4 + 9 + 16));
   assert.equal(S.meta.starlight, 60);
+  assert.equal(S.meta.history.length, 1, 'run recorded');
+  assert.equal(S.meta.history[0].thaw, 4);
+  assert.equal(S.meta.history[0].gain, 60);
   assert.equal(S.thaw, 0);
   assert.equal(S.cinders < 10, true);
   assert.equal(S.b.bonk.count, 0);

@@ -377,6 +377,8 @@ export function rekindle(S) {
   meta.starlightEarned += gain;
   meta.runs += 1;
   meta.rekindles.push(S.stats.playTime);
+  meta.history.push({ thaw: S.thaw, sec: Math.max(0, S.stats.playTime - S.runStart), gain });
+  if (meta.history.length > 200) meta.history.shift();
   const keep = {
     meta, stats: S.stats, settings: S.settings, hints: S.hints, seed: S.seed, rng: S.rng,
     time: S.time, savedAt: S.savedAt, rate: { t: 0, win: 0, winW: 0, cps: 0, wps: 0, n: 0 },

@@ -122,6 +122,29 @@ if (loaded && S.savedAt > 0) {
 }
 ui.maybeIntro(); // the "How to play" intro, once (waits for the Welcome back dialog)
 
+// ---------------------------------------------------------------- layout
+// The valley is 16:9, so many desktop windows leave empty bands above and below it. When the
+// top band can hold the HUD, the HUD moves there (off the sky) and the Next goal / hints move to
+// the bottom band. Phones have their own stacked layout and are left alone.
+const frameEl = document.getElementById('frame');
+const hudEl = document.getElementById('hud');
+const narrowMq = window.matchMedia('(max-width: 900px)');
+let bandsQueued = false;
+function fitBands() {
+  bandsQueued = false;
+  const band = (stage.clientHeight - frameEl.offsetHeight) / 2;
+  frameEl.classList.toggle('bands', !narrowMq.matches && band >= hudEl.offsetHeight + 8);
+}
+function queueFit() {
+  if (bandsQueued) return;
+  bandsQueued = true;
+  requestAnimationFrame(fitBands);
+}
+if (window.ResizeObserver) new ResizeObserver(queueFit).observe(stage);
+if (window.ResizeObserver) new ResizeObserver(queueFit).observe(hudEl);
+window.addEventListener('resize', queueFit);
+fitBands();
+
 // ---------------------------------------------------------------- loop
 function flushEvents(uiOnly = false) {
   if (!S.events.length) return;
@@ -145,6 +168,7 @@ function simulate(sec) {
 }
 
 let last = performance.now();
+let lastWall = Date.now();
 let acc = 0;
 let uiT = 0;
 let saveT = 0;
@@ -152,8 +176,10 @@ let saveT = 0;
 const perf = { frames: 0, workMs: 0, maxMs: 0 };
 
 function frame(now) {
+  const wall = Date.now();
   if (paused) {
     last = now;
+    lastWall = wall;
     requestAnimationFrame(frame);
     return;
   }
@@ -161,6 +187,11 @@ function frame(now) {
   let dt = (now - last) / 1000;
   last = now;
   if (!(dt >= 0)) dt = 0;
+  // The frame clock (performance.now) can stand still while the computer sleeps (e.g. a closed
+  // laptop on macOS), so long gaps are measured on the wall clock too and the larger one wins.
+  const wallDt = (wall - lastWall) / 1000;
+  lastWall = wall;
+  if (wallDt > 1 && wallDt > dt) dt = wallDt;
   if (dt > 1) {
     // The tab was hidden or the machine slept.
     if (dt >= OFFLINE_MIN_SEC) {

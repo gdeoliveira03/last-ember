@@ -25,6 +25,7 @@ export function defaultMeta() {
     runs: 1,
     bestThaw: 0,
     rekindles: [], // playTime of each rekindle
+    history: [], // finished runs: { thaw, sec, gain } (saves from before this field have fewer entries)
     hearthMemory: [], // Hearth ids owned at the last rekindle (for Hearth Keeper)
     auto: { poke: true, burrow: true, sun: true, hearth: true, hire: {}, up: {} },
   };
@@ -113,6 +114,7 @@ export function serialize(S) {
       ...S.meta,
       perks: { ...S.meta.perks },
       rekindles: [...S.meta.rekindles],
+      history: S.meta.history.map((r) => ({ ...r })),
       hearthMemory: [...S.meta.hearthMemory],
       auto: { ...S.meta.auto, hire: { ...S.meta.auto.hire }, up: { ...S.meta.auto.up } },
     },
@@ -241,6 +243,9 @@ function readMeta(m) {
   meta.runs = clampInt(m.runs, 1, 1e6, 1);
   meta.bestThaw = clampInt(m.bestThaw, 0, MAX_THAW, 0);
   meta.rekindles = Array.isArray(m.rekindles) ? m.rekindles.map((x) => num(x)).slice(0, 1000) : [];
+  meta.history = Array.isArray(m.history)
+    ? m.history.filter((r) => r && typeof r === 'object').slice(-200).map((r) => ({ thaw: clampInt(r.thaw, 0, MAX_THAW, 0), sec: Math.max(0, num(r.sec)), gain: Math.max(0, Math.floor(num(r.gain))) }))
+    : [];
   let spent = 0;
   if (m.perks && typeof m.perks === 'object') {
     for (const p of PERKS) {

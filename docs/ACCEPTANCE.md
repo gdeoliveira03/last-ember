@@ -99,6 +99,7 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | C2 | PASS | Grep test: no DOM / Date.now / Math.random in `src/sim`. |
 
 ### Notable issues found and fixed during review
+* Offline time while the tab stayed open across a laptop sleep was measured with performance.now(), which stands still during sleep on macOS (13 h away showed as 24 min) → long gaps now use the wall clock too.
 * Foreman could deadlock income (heap never reached threshold) → applies to all collectors and the HUD explains the waiting state.
 * Bonkers missed the Ember when the heap was tall → aimed ballistic hop.
 * Unit state changes wasted the rest of a tick (timestep-dependent results) → leftover-time carry.
