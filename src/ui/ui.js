@@ -83,12 +83,12 @@ const UNIT_LINE = {
   wisp: (st) => `${fmt(st.wispCap)} per catch, ${st.wispRate.toFixed(1)} catches/s`,
 };
 
-function effectPair(S, b, id) {
+function effectPair(S, b, id, n = 1) {
   const e = EFFECT[id];
   if (!e) return null;
   const cur = getStats(S)[e[0]];
   const lv = S.b[b].up[id] || 0;
-  S.b[b].up[id] = lv + 1;
+  S.b[b].up[id] = lv + n;
   const next = computeStats(S)[e[0]];
   if (lv) S.b[b].up[id] = lv;
   else delete S.b[b].up[id];
@@ -196,6 +196,8 @@ export class UI {
     this.hint = null;
     this.hintT = 0;
     this.lastThaw = S.thaw;
+    this.lastSave = null; // { at: ms, ok }
+    this.saveWarned = false;
   }
 
   get st() {
@@ -211,9 +213,36 @@ export class UI {
     this.buildHud();
     this.tabsEl = h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Panels', onkeydown: (e) => this.tabKey(e) });
     this.body = h('div', { class: 'tab-body', role: 'tabpanel', id: 'tab-body', tabindex: '0' });
-    this.panel.append(this.tabsEl, this.body);
+    this.saveInd = h('div', { class: 'save-ind', 'aria-hidden': 'true' });
+    this.panel.append(this.tabsEl, this.body, this.saveInd);
     setNumberMode(this.S.settings.numbers);
     this.update(true);
+  }
+
+  // Called after every save (autosave, manual, on hide). Shows a brief "Saved" tick, and warns
+  // once if the browser refuses to store the save.
+  noteSaved(ok) {
+    this.lastSave = { at: Date.now(), ok };
+    if (!ok && !this.saveWarned) {
+      this.saveWarned = true;
+      this.toast("Couldn't save: browser storage is full or blocked. Use Options → Export to keep your progress.", 'warn');
+    }
+    if (ok) this.saveWarned = false;
+    this.saveInd.textContent = ok ? '✓ Saved' : '⚠ Not saved';
+    this.saveInd.classList.toggle('bad', !ok);
+    this.saveInd.classList.remove('show');
+    void this.saveInd.offsetWidth;
+    this.saveInd.classList.add('show');
+    clearTimeout(this.saveIndT);
+    this.saveIndT = setTimeout(() => this.saveInd.classList.remove('show'), ok ? 1600 : 6000);
+  }
+
+  saveStatusText() {
+    const s = this.lastSave;
+    if (!s) return 'Not saved yet this session. Autosave runs every 10 seconds.';
+    const ago = Math.max(0, (Date.now() - s.at) / 1000);
+    const when = ago < 2 ? 'just now' : `${fmtTime(ago)} ago`;
+    return s.ok ? `Last saved ${when}. Autosave runs every 10 seconds and when you leave.` : `Last save failed ${when}: browser storage is full or blocked. Export to keep your progress.`;
   }
 
   // -------------------------------------------------------------- HUD
@@ -485,7 +514,7 @@ export class UI {
   tab_village() {
     const S = this.S;
     const wrap = h('div', { class: 'village' });
-    const modes = [1, 10, 'max'];
+    const modes = [1, 10, 100, 'max'];
     wrap.append(h('div', { class: 'buy-mode' }, h('span', {}, 'Buy'),
       ...modes.map((m) => h('button', { class: `chipbtn${this.buyN === m ? ' active' : ''}`, onclick: () => { this.buyN = m; this.update(); } }, m === 'max' ? 'Max' : `×${m}`))));
     const goal = this.goalLine();
@@ -566,7 +595,8 @@ export class UI {
     const info = h('p', { class: 'muted' });
     this.updaters.push(() => setText(info, `${S.burrows} Burrow${S.burrows === 1 ? '' : 's'} house ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: +${fmtPct(this.st.huddle - 1)} to all Nub work. Cinder value ×${fmt(this.st.valuePerPiece)}.`));
     card.append(title, info);
-    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : this.buyN);
+    // ×10/×100 stop at the hillside's limit rather than refusing outright.
+    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows)));
     card.append(this.buyButton({
       label: () => `Dig Burrow${n() > 1 ? ` ×${n()}` : ''}`,
       extra: () => (S.burrows >= MAX_BURROWS ? 'The hillside is full.' : burrowDelta(S, Math.min(n(), MAX_BURROWS - S.burrows))),
@@ -602,28 +632,35 @@ export class UI {
 
   upgradeRow(b, u) {
     const S = this.S;
+    // Levels to buy in the current mode: ×10/×100 stop at the level cap, Max buys what you can afford.
+    const n = () => {
+      const left = E.upgradeRemaining(S, b, u.id);
+      if (this.buyN === 'max') return Math.max(1, E.maxUpgrades(S, b, u.id));
+      return Math.max(1, Math.min(this.buyN, left));
+    };
     return this.buyButton({
       label: () => {
         const lv = S.b[b].up[u.id] || 0;
         const max = E.upgradeMax(S, u);
-        return `${u.name}  ${lv}/${max > 0 ? max : '—'}`;
+        const k = lv < max ? n() : 1;
+        return `${u.name}  ${lv}/${max > 0 ? max : '—'}${k > 1 ? `  ×${k}` : ''}`;
       },
       cost: () => {
         const lv = S.b[b].up[u.id] || 0;
-        return lv >= E.upgradeMax(S, u) ? '' : fmt(E.upgradeCost(u, lv));
+        return lv >= E.upgradeMax(S, u) ? '' : fmt(E.upgradeCostN(u, lv, n()));
       },
-      price: () => E.upgradeCost(u, S.b[b].up[u.id] || 0),
+      price: () => E.upgradeCostN(u, S.b[b].up[u.id] || 0, n()),
       maxed: () => {
         const max = E.upgradeMax(S, u);
         return max > 0 && (S.b[b].up[u.id] || 0) >= max;
       },
-      check: () => E.checkUpgrade(S, b, u.id),
-      onBuy: () => E.buyUpgrade(S, b, u.id),
+      check: () => E.checkUpgradeN(S, b, u.id, n()),
+      onBuy: () => E.buyUpgradeN(S, b, u.id, n()),
       extra: () => {
         if (!S.b[b].built) return u.desc;
         const lv = S.b[b].up[u.id] || 0;
         if (E.upgradeMax(S, u) > lv) {
-          const pair = effectPair(S, b, u.id);
+          const pair = effectPair(S, b, u.id, n());
           return pair ? `${u.desc}  ${pair}` : u.desc;
         }
         const now = lv > 0 ? effectNow(S, u.id) : null;
@@ -870,10 +907,15 @@ export class UI {
       this.toggle('Hints', () => st.hints, (v) => { st.hints = v; apply(); }),
       sel('Particles', 'particles', [['high', 'High'], ['low', 'Low']]),
       sel('Numbers', 'numbers', [['short', '1.23M'], ['sci', '1.23e6']])));
+    const saveStatus = h('p', { class: 'muted save-status' });
+    this.updaters.push(() => {
+      setText(saveStatus, this.saveStatusText());
+      saveStatus.classList.toggle('bad', !!this.lastSave && !this.lastSave.ok);
+    });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Save'),
-      h('p', { class: 'muted' }, 'The game saves automatically every 10 seconds and when you leave.'),
+      saveStatus,
       h('div', { class: 'row' },
-        h('button', { class: 'btn', onclick: () => { this.o.save(); this.toast('Saved'); } }, 'Save now'),
+        h('button', { class: 'btn', onclick: () => { if (this.o.save()) this.toast('Saved'); } }, 'Save now'),
         h('button', { class: 'btn', onclick: () => this.showExport() }, 'Export'),
         h('button', { class: 'btn', onclick: () => this.showImport() }, 'Import'),
         h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
@@ -886,7 +928,16 @@ export class UI {
   showExport() {
     const ta = h('textarea', { readonly: true, rows: '6', 'aria-label': 'Exported save' });
     ta.value = this.o.exportSave();
-    this.modal('Export save', h('div', {}, h('p', { class: 'muted' }, 'Copy this text somewhere safe.'), ta), [
+    this.modal('Export save', h('div', {}, h('p', { class: 'muted' }, 'Copy this text somewhere safe, or download it as a file.'), ta), [
+      { label: 'Download .txt', keepOpen: true, onClick: () => {
+        // Local file save from in-page data; nothing leaves the browser.
+        const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
+        const a = h('a', { href: URL.createObjectURL(new Blob([ta.value], { type: 'text/plain' })), download: `last-ember-save-${stamp}.txt` });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } },
       { label: 'Copy', primary: true, keepOpen: true, onClick: () => { ta.select(); navigator.clipboard?.writeText(ta.value).then(() => this.toast('Copied'), () => document.execCommand('copy')); } },
       { label: 'Close' },
     ]);
@@ -894,9 +945,22 @@ export class UI {
   }
 
   showImport() {
-    const ta = h('textarea', { rows: '6', 'aria-label': 'Save to import', placeholder: 'Paste an exported save here' });
+    const ta = h('textarea', { rows: '6', 'aria-label': 'Save to import', placeholder: 'Paste an exported save here, or choose a file below' });
     const err = h('p', { class: 'error' });
-    this.modal('Import save', h('div', {}, ta, err), [
+    const file = h('input', { type: 'file', accept: '.txt,text/plain', 'aria-label': 'Import save from a file', class: 'file-in' });
+    file.addEventListener('change', () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 2e6) {
+        setText(err, 'That file is too large to be a Last Ember save.');
+        return;
+      }
+      f.text().then((t) => {
+        ta.value = t.trim();
+        setText(err, '');
+      }, () => setText(err, "Couldn't read that file."));
+    });
+    this.modal('Import save', h('div', {}, ta, h('label', { class: 'opt' }, h('span', {}, 'From file'), file), h('p', { class: 'muted' }, 'Importing replaces your current game.'), err), [
       { label: 'Cancel' },
       { label: 'Import', primary: true, keepOpen: true, onClick: (close) => {
         const r = this.o.importSave(ta.value);

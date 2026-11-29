@@ -149,6 +149,58 @@ export function checkUpgrade(S, b, id) {
   return OK;
 }
 
+/** Total cost of the next n levels (same per-level costs as buying them one by one). */
+export function upgradeCostN(def, level, n) {
+  let c = 0;
+  for (let i = 0; i < n; i++) c += upgradeCost(def, level + i);
+  return c;
+}
+
+/** Levels still available below the current cap. */
+export function upgradeRemaining(S, b, id) {
+  const def = upgradeDef(b, id);
+  if (!def) return 0;
+  return Math.max(0, upgradeMax(S, def) - (S.b[b].up[id] || 0));
+}
+
+/** How many levels can be bought right now (cap and cinders). */
+export function maxUpgrades(S, b, id) {
+  const def = upgradeDef(b, id);
+  if (!def || !S.b[b].built) return 0;
+  const lv = S.b[b].up[id] || 0;
+  const room = upgradeRemaining(S, b, id);
+  let c = 0;
+  let n = 0;
+  while (n < room) {
+    const next = upgradeCost(def, lv + n);
+    if (c + next > S.cinders) break;
+    c += next;
+    n++;
+  }
+  return n;
+}
+
+export function checkUpgradeN(S, b, id, n = 1) {
+  const r = checkUpgrade(S, b, id);
+  if (n <= 1 || (!r.ok && r.reason !== 'Not enough cinders')) return r;
+  if (n > upgradeRemaining(S, b, id)) return fail('Not that many levels left');
+  const def = upgradeDef(b, id);
+  if (S.cinders < upgradeCostN(def, S.b[b].up[id] || 0, n)) return fail('Not enough cinders');
+  return OK;
+}
+
+/** Buy n levels at once. Same total as n single purchases; nothing changes on failure. */
+export function buyUpgradeN(S, b, id, n = 1) {
+  const r = checkUpgradeN(S, b, id, n);
+  if (!r.ok) return r;
+  const def = upgradeDef(b, id);
+  const level = S.b[b].up[id] || 0;
+  spend(S, upgradeCostN(def, level, n)); // one purchase, like hiring ×n
+  S.b[b].up[id] = level + n;
+  S.events.push({ type: 'upgrade', b, id, n });
+  return OK;
+}
+
 export function buyUpgrade(S, b, id) {
   const r = checkUpgrade(S, b, id);
   if (!r.ok) return r;

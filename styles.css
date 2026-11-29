@@ -96,7 +96,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #hint .x:hover { color: var(--text); }
 
 /* ---------------------------------------------------------- panel */
-#panel { width: clamp(330px, 28vw, 430px); flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+#panel { position: relative; width: clamp(330px, 28vw, 430px); flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); background: #110e19; }
 .tab { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 11px 4px; cursor: pointer; color: var(--muted); font-weight: 600; font-size: var(--fs-md); }
 .tab:hover { color: var(--text); }
@@ -192,6 +192,12 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 select { background: var(--card2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 textarea { width: 100%; background: #0f0c16; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-family: ui-monospace, Menlo, monospace; font-size: var(--fs-xs); resize: vertical; }
 input[type='text'] { width: 100%; background: #0f0c16; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+
+.save-ind { position: absolute; right: var(--sp-4); bottom: var(--sp-3); font-size: var(--fs-xs); color: var(--st-done); background: rgba(10, 8, 16, 0.85); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 1px var(--sp-3); opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+.save-ind.show { opacity: 1; }
+.save-ind.bad { color: var(--st-blocked); border-color: var(--st-blocked); }
+.file-in { font-size: var(--fs-sm); max-width: 70%; }
+.save-status.bad { color: var(--st-blocked); }
 
 /* ---------------------------------------------------------- modal */
 .modal-back { position: fixed; inset: 0; background: rgba(4, 2, 8, 0.66); display: flex; align-items: center; justify-content: center; z-index: 50; animation: fadein 0.2s; }

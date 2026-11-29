@@ -104,6 +104,30 @@ test('F3: failed purchases do not mutate state; successful ones deduct exactly; 
   assert.match(E.checkUpgrade(S, 'bonk', 'double').reason, /Thaw 2/);
 });
 
+test('Bulk upgrades: buyUpgradeN costs exactly the sum of single buys and never over-buys', () => {
+  const A = createState(4);
+  const B = createState(4);
+  A.cinders = B.cinders = 1e6;
+  const def = E.upgradeDef('bonk', 'heads');
+  for (let i = 0; i < 5; i++) assert.equal(E.buyUpgrade(A, 'bonk', 'heads').ok, true);
+  assert.equal(E.buyUpgradeN(B, 'bonk', 'heads', 5).ok, true);
+  assert.equal(B.cinders, A.cinders);
+  assert.equal(B.b.bonk.up.heads, 5);
+  assert.equal(E.upgradeCostN(def, 0, 5), 1e6 - B.cinders);
+  // cannot exceed the level cap; failure does not mutate
+  const left = E.upgradeRemaining(B, 'bonk', 'heads');
+  const snap = clone(B);
+  assert.equal(E.buyUpgradeN(B, 'bonk', 'heads', left + 1).ok, false);
+  assert.equal(clone(B), snap);
+  // maxUpgrades respects cinders and cap
+  B.cinders = E.upgradeCostN(def, 5, 2) + 1;
+  assert.equal(E.maxUpgrades(B, 'bonk', 'heads'), Math.min(2, left));
+  B.cinders = 0;
+  assert.equal(E.maxUpgrades(B, 'bonk', 'heads'), 0);
+  assert.match(E.checkUpgradeN(B, 'bonk', 'heads', 3).reason, /Not enough/);
+  assert.match(E.checkUpgradeN(B, 'bonk', 'double', 3).reason, /Thaw 2/);
+});
+
 test('F4: hiring consumes exactly one idle Nub; burrows add exactly 2', () => {
   const S = createState(3);
   S.cinders = 1e9;

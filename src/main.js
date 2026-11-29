@@ -10,6 +10,7 @@ import { setNumberMode } from './ui/format.js';
 
 const AUTOSAVE_SEC = 10;
 let resetting = false;
+let uiReady = null; // set once the UI is mounted, so save() can report to it
 let loadProblem = null;
 
 function readSave() {
@@ -49,13 +50,17 @@ renderer.onPalette = (p) => {
 const audio = new Audio();
 
 function save() {
-  if (resetting) return;
+  if (resetting) return false;
   S.savedAt = Date.now();
+  let ok = true;
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(serialize(S)));
   } catch (err) {
+    ok = false;
     console.info('Save failed:', err && err.message);
   }
+  if (uiReady) uiReady.noteSaved(ok);
+  return ok;
 }
 
 function replaceState(next) {
@@ -101,6 +106,7 @@ function applySettings() {
 
 applySettings();
 ui.mount();
+uiReady = ui;
 if (loadProblem) ui.toast(loadProblem, 'warn');
 
 // ---------------------------------------------------------------- offline progress at load
