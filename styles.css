@@ -50,25 +50,34 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #app { display: flex; height: 100vh; width: 100vw; }
 #stage { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; background: #000; position: relative; }
 #frame { position: relative; aspect-ratio: 16 / 9; width: min(100%, calc((100vh) * 16 / 9)); max-height: 100%; }
+#view { position: absolute; inset: 0; }
 #game { width: 100%; height: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; touch-action: none; }
 
 /* ---------------------------------------------------------- HUD */
-#hud { position: absolute; inset: 0 0 auto 0; display: grid; grid-template-columns: 1fr minmax(240px, 1.3fr) 1fr; gap: 12px; padding: 10px 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
+#hud { position: absolute; inset: 0 0 auto 0; display: grid; grid-template-columns: 1fr minmax(240px, 1.3fr) 1fr; gap: var(--sp-2) 12px; padding: 10px 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
 #hud button { pointer-events: auto; }
 .hud-cinders { font-size: clamp(18px, 2.1vw, 28px); font-weight: 800; color: var(--ember2); text-shadow: 0 2px 0 #000, 0 0 14px rgba(255, 150, 60, 0.45); white-space: nowrap; }
 .hud-cps { font-size: var(--fs-md); color: var(--ember); text-shadow: 0 1px 0 #000; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.chip { pointer-events: auto; font-size: var(--fs-sm); padding: 2px 7px; border-radius: var(--r-pill); background: rgba(10, 8, 16, 0.72); border: 1px solid var(--line); white-space: nowrap; }
+.chip { position: relative; pointer-events: auto; cursor: help; font-size: var(--fs-sm); line-height: 1.4; padding: 2px 7px; border-radius: var(--r-pill); background: rgba(10, 8, 16, 0.72); border: 1px solid var(--line); white-space: nowrap; }
+.chip::after { content: ''; position: absolute; inset: -11px -3px; } /* 44px tall hit area without a taller chip */
+.chip:focus-visible { outline: 2px solid var(--ember2); outline-offset: 1px; }
 .chip.heat { color: #ffb070; } .chip.chill { color: var(--chill); } .chip.coal { color: #ff8aa0; } .chip.star { color: var(--star); }
+.hud-left { grid-column: 1; grid-row: 1 / span 2; }
+.hud-mid { grid-column: 2; grid-row: 1; }
+.hud-flow { grid-column: 2; grid-row: 2; }
+.hud-right { grid-column: 3; grid-row: 1 / span 2; }
 .hud-mid { display: flex; flex-direction: column; gap: 5px; }
 .hud-label { text-align: center; font-size: var(--fs-md); font-weight: 700; text-shadow: 0 1px 0 #000; }
 .bar { pointer-events: auto; position: relative; height: 16px; background: rgba(10, 8, 16, 0.75); border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
 .bar-fill { position: absolute; inset: 0 auto 0 0; width: 0; transition: width 0.2s linear; }
 .bar-fill.warm { background: linear-gradient(90deg, #ff6a2a, #ffcf6a); }
 .bar-fill.heap { background: linear-gradient(90deg, #6b3a2a, #c8642e); }
-.bar-fill.heap.over { background: linear-gradient(90deg, #c8642e, #ff4a3a); animation: pulse 0.6s infinite alternate; }
+/* Pulses for ~3.6 s when the heap starts overflowing, then stays red: running full can be deliberate. */
+.bar-fill.heap.over { background: linear-gradient(90deg, #c8642e, #ff4a3a); animation: pulse 0.6s 6 alternate; }
 .bar-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: var(--fs-xs); font-weight: 600; text-shadow: 0 1px 1px #000, 0 0 3px #000; white-space: nowrap; }
 .hud-flow { text-align: center; font-size: var(--fs-xs); color: var(--text); opacity: 0.9; text-shadow: 0 1px 1px #000, 0 0 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.3em; font-variant-numeric: tabular-nums; pointer-events: auto; }
+.hud-right[hidden] { display: none; }
 .hud-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .buffs { font-size: var(--fs-sm); color: var(--ember2); text-shadow: 0 1px 0 #000; text-align: right; }
 @keyframes pulse { from { filter: brightness(0.9); } to { filter: brightness(1.35); } }
@@ -132,6 +141,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .locked-perk { opacity: 0.5; cursor: default; }
 .tag-new { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em; color: #1a0e06; background: var(--ember); border-radius: var(--r-pill); padding: 0 var(--sp-3); line-height: 16px; }
 
+.goal { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-4); align-items: baseline; margin: 0 var(--sp-1) var(--sp-5); padding: var(--sp-3) var(--sp-5); background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--ember); border-radius: var(--r-md); font-size: var(--fs-sm); }
+.goal-label { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ember2); }
+.goal-sub { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goal-text { grid-column: 1 / -1; color: var(--text); }
+.goal-bar { grid-column: 1 / -1; height: 3px; background: var(--line); border-radius: var(--r-pill); overflow: hidden; margin-top: var(--sp-1); }
+.goal-fill { display: block; height: 100%; width: 0; background: var(--st-progress); transition: width 0.25s linear; }
 .buy-mode { display: flex; align-items: center; gap: 6px; margin: 0 2px 10px; font-size: var(--fs-md); color: var(--muted); }
 .chipbtn { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 3px 10px; cursor: pointer; font-size: var(--fs-sm); }
 .chipbtn.active { border-color: var(--ember); color: var(--ember2); }
@@ -179,11 +194,35 @@ input[type='text'] { width: 100%; background: #0f0c16; border: 1px solid var(--l
 .ending .big { font-size: 16px; font-weight: 700; color: var(--ember2); }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 
+/* Phones / narrow windows: the HUD becomes a strip above the playfield and the hint a bar
+   below it, so nothing covers the valley. */
 @media (max-width: 900px) {
   #app { flex-direction: column; }
-  #stage { flex: none; height: 56vw; max-height: 52vh; }
-  #frame { width: 100%; height: auto; }
+  #stage { flex: none; display: block; }
+  #frame { width: 100%; aspect-ratio: auto; max-height: none; display: flex; flex-direction: column; }
+  #view { position: relative; inset: auto; aspect-ratio: 16 / 9; width: min(100%, calc(45vh * 16 / 9)); margin: 0 auto; }
+  #hud { position: static; order: -1; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: var(--sp-2) var(--sp-5); padding: var(--sp-3) var(--sp-5); background: var(--panel); border-bottom: 1px solid var(--line); }
+  .hud-cinders { font-size: 20px; }
+  .hud-next { display: none; }
+  .hud-left { grid-column: 1; grid-row: 1; }
+  .hud-mid { grid-column: 2; grid-row: 1; }
+  .hud-flow { grid-column: 1 / -1; grid-row: 2; }
+  .hud-right { grid-column: 1 / -1; grid-row: 3; flex-direction: row; justify-content: space-between; align-items: center; gap: var(--sp-4); }
+  .hud-right[hidden] { display: none; }
+  #toasts { top: var(--sp-4); }
+  #hint { position: relative; left: auto; bottom: auto; order: 2; transform: none; max-width: none; border-radius: 0; border-width: 1px 0 0; box-shadow: none; font-size: var(--fs-md); padding: var(--sp-4) 48px var(--sp-4) var(--sp-5); }
   #panel { width: 100%; flex: 1; border-left: 0; border-top: 1px solid var(--line); }
-  #hud { grid-template-columns: 1fr 1.4fr; }
-  .hud-right { display: none; }
+}
+
+/* Touch / narrow: every control is at least 44px tall. */
+@media (max-width: 900px), (pointer: coarse) {
+  .tab { min-height: 44px; }
+  .chipbtn { min-height: 44px; min-width: 52px; padding: 0 var(--sp-6); font-size: var(--fs-md); }
+  .btn, select { min-height: 44px; }
+  .rekindle-quick { position: relative; min-height: 32px; }
+  .rekindle-quick::after { content: ''; position: absolute; inset: -6px 0; } /* 44px hit area */
+  .toggle, .opt { min-height: 44px; }
+  .toggle input { width: 20px; height: 20px; }
+  #hint .x { width: 44px; height: 44px; right: 2px; padding: 0; }
+  .buy { min-height: 44px; }
 }

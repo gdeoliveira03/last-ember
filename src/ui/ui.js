@@ -208,18 +208,22 @@ export class UI {
     const el = {};
     el.cinders = h('div', { class: 'hud-cinders' });
     el.cps = h('div', { class: 'hud-cps' });
-    el.thawName = h('div', { class: 'hud-label' });
+    el.thawNow = h('span');
+    el.thawNext = h('span', { class: 'hud-next' });
+    el.thawName = h('div', { class: 'hud-label' }, el.thawNow, el.thawNext);
     el.warmFill = h('div', { class: 'bar-fill warm' });
     el.warmText = h('div', { class: 'bar-text' });
     el.heapFill = h('div', { class: 'bar-fill heap' });
     el.heapText = h('div', { class: 'bar-text' });
     el.flow = h('div', { class: 'hud-flow', title: 'Where landed cinders go (last ~10 s): carried to the Hoard become Cinders, burned ones become Warmth, lost ones overflowed a full heap.' });
     el.chips = h('div', { class: 'chips' });
-    el.heat = h('span', { class: 'chip heat', title: 'Heat: more sparks per hit, faster burning; ≥40 enables Thermal Cracks' });
-    el.chill = h('span', { class: 'chip chill', title: 'Chill: each stack makes bonks +8% stronger' });
-    el.nubs = h('span', { class: 'chip nubs', title: 'Idle Nubs / total Nubs' });
-    el.coals = h('span', { class: 'chip coal', title: 'Heartcoals (spend in the Hearth)' });
-    el.star = h('span', { class: 'chip star', title: 'Starlight (spend in the Stars tab)' });
+    // Chips are buttons: hover shows the title, a tap/click shows it as a toast (touch has no hover).
+    const chip = (cls, title) => h('button', { type: 'button', class: `chip ${cls}`, title, onclick: () => this.toast(title) });
+    el.heat = chip('heat', 'Heat: more sparks per hit and faster burning. At 40+ snowballs cause Thermal Cracks.');
+    el.chill = chip('chill', 'Chill: each stack makes bonks +8% stronger.');
+    el.nubs = chip('nubs', 'Nubs: idle / total. Each unit needs an idle Nub; Burrows house 2.');
+    el.coals = chip('coal', 'Heartcoals: +1 per Thaw. Spend them in the Hearth tab.');
+    el.star = chip('star', 'Starlight: earned by Rekindling. Spend it in the Stars tab.');
     el.buffs = h('div', { class: 'buffs' });
     el.rek = h('button', { class: 'btn small rekindle-quick', onclick: () => this.confirmRekindle() });
     el.chips.append(el.nubs, el.heat, el.chill, el.coals, el.star);
@@ -228,9 +232,9 @@ export class UI {
       h('div', { class: 'hud-mid' },
         el.thawName,
         h('div', { class: 'bar', title: 'Warmth: fills as cinders burn on the heap. When full, the ground Thaws.' }, el.warmFill, el.warmText),
-        h('div', { class: 'bar', title: 'Heap fill. When full, new cinders are lost.' }, el.heapFill, el.heapText),
-        el.flow),
-      h('div', { class: 'hud-right' }, el.buffs, el.rek),
+        h('div', { class: 'bar', title: 'Heap fill. When full, new cinders are lost.' }, el.heapFill, el.heapText)),
+      el.flow,
+      el.right = h('div', { class: 'hud-right' }, el.buffs, el.rek),
     );
     this.hudEl = el;
   }
@@ -242,7 +246,8 @@ export class UI {
     setText(el.cinders, `${fmt(S.cinders)} cinders`);
     setText(el.cps, `+${fmt(S.rate.cps)}/s`);
     const th = S.thaw;
-    setText(el.thawName, th >= MAX_THAW ? `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]}` : `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]} → ${THAW_NAMES[th + 1]}`);
+    setText(el.thawNow, `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]}`);
+    setText(el.thawNext, th >= MAX_THAW ? '' : ` → ${THAW_NAMES[th + 1]}`);
     if (th < MAX_THAW) {
       const need = thawThreshold(th);
       const f = Math.min(1, S.warmth / need);
@@ -276,6 +281,7 @@ export class UI {
     const can = E.checkRekindle(S).ok;
     el.rek.hidden = !can;
     if (can) setText(el.rek, `✦ Rekindle +${E.rekindleGain(S)}`);
+    el.right.hidden = !can && !bt;
   }
 
   // Share of landed cinders that were carried / burned / lost, smoothed over ~10 s from
@@ -449,6 +455,8 @@ export class UI {
     const modes = [1, 10, 'max'];
     wrap.append(h('div', { class: 'buy-mode' }, h('span', {}, 'Buy'),
       ...modes.map((m) => h('button', { class: `chipbtn${this.buyN === m ? ' active' : ''}`, onclick: () => { this.buyN = m; this.update(); } }, m === 'max' ? 'Max' : `×${m}`))));
+    const goal = this.goalLine();
+    if (goal) wrap.append(goal);
     wrap.append(this.hoardCard());
     let teaser = false;
     for (const b of BUILDING_ORDER) {
@@ -462,6 +470,60 @@ export class UI {
     }
     wrap.append(this.sunspireCard());
     return wrap;
+  }
+
+  // The nearest milestone: an unlocked building to build, the next unlock, Rekindle, or the
+  // Sunspire. Returns { text, sub, f }: text only changes with the goal (no wrapping jitter),
+  // sub is the live progress figure, f is progress 0..1.
+  nextGoal() {
+    const S = this.S;
+    if (S.ended) return null;
+    const warm = S.thaw < MAX_THAW ? Math.min(1, S.warmth / thawThreshold(S.thaw)) : 1;
+    for (const b of BUILDING_ORDER) {
+      const def = BUILDINGS[b];
+      if (b === 'hoard' || S.b[b].built || !E.isUnlocked(S, b)) continue;
+      return { text: `Build the ${def.name}`, sub: `${fmt(S.cinders)} / ${fmt(def.buildCost)}`, f: Math.min(1, S.cinders / Math.max(1, def.buildCost)) };
+    }
+    for (const b of BUILDING_ORDER) {
+      const u = BUILDINGS[b].unlock || {};
+      if (u.lifetime && !E.isUnlocked(S, b)) {
+        return { text: `${BUILDINGS[b].name} unlocks at ${fmt(u.lifetime)} cinders earned`, sub: `${fmt(S.stats.lifetime)} / ${fmt(u.lifetime)}`, f: Math.min(1, S.stats.lifetime / u.lifetime) };
+      }
+    }
+    const goals = [];
+    for (const b of BUILDING_ORDER) {
+      const t = BUILDINGS[b].unlock?.thaw;
+      if (t && t > S.thaw) goals.push([t, BUILDINGS[b].name]);
+    }
+    if (S.meta.bestThaw < REKINDLE_MIN_THAW && S.thaw < REKINDLE_MIN_THAW) goals.push([REKINDLE_MIN_THAW, 'Rekindle']);
+    goals.push([MAX_THAW, 'the Sunspire']);
+    goals.sort((a, b) => a[0] - b[0]);
+    const [t] = goals[0] || [];
+    if (t && t > S.thaw) {
+      const what = goals.filter((g) => g[0] === t).map((g) => g[1]).join(' and ');
+      const away = t - S.thaw;
+      return { text: `Thaw ${t} unlocks ${what}${away > 1 ? ` (${away} Thaws to go)` : ''}`, sub: `Warmth ${fmtPct(warm)}`, f: warm };
+    }
+    return { text: 'Build the Sunspire', sub: `${fmt(S.cinders)} / ${fmt(SUNSPIRE_COST)}`, f: Math.min(1, S.cinders / SUNSPIRE_COST) };
+  }
+
+  goalLine() {
+    if (!this.nextGoal()) return null;
+    const text = h('span', { class: 'goal-text' });
+    const sub = h('span', { class: 'goal-sub' });
+    const fill = h('span', { class: 'goal-fill' });
+    this.updaters.push(() => {
+      const g = this.nextGoal();
+      if (!g) return;
+      setText(text, g.text);
+      setText(sub, g.sub);
+      const w = `${(g.f * 100).toFixed(1)}%`;
+      if (fill._w !== w) {
+        fill._w = w;
+        fill.style.width = w;
+      }
+    });
+    return h('div', { class: 'goal' }, h('span', { class: 'goal-label' }, 'Next goal'), sub, text, h('span', { class: 'goal-bar', 'aria-hidden': 'true' }, fill));
   }
 
   hoardCard() {

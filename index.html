@@ -12,9 +12,11 @@
   <div id="app">
     <main id="stage">
       <div id="frame">
-        <canvas id="game" aria-label="The frozen valley. Click the Ember to poke it." role="img"></canvas>
+        <div id="view">
+          <canvas id="game" aria-label="The frozen valley. Click the Ember to poke it." role="img"></canvas>
+          <div id="toasts" aria-live="polite"></div>
+        </div>
         <div id="hud"></div>
-        <div id="toasts" aria-live="polite"></div>
         <div id="hint" hidden></div>
       </div>
     </main>
