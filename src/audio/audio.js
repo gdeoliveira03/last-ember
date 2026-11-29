@@ -19,7 +19,7 @@ export class Audio {
     this.musicOn = s.music;
     if (this.master) this.master.gain.setTargetAtTime(this.volume * 0.5, this.ctx.currentTime, 0.05);
     if (this.musicBus) this.musicBus.gain.setTargetAtTime(this.musicOn ? 0.5 : 0, this.ctx.currentTime, 0.2);
-    this.setWind();
+    if (this.windGain) this.windGain.gain.setTargetAtTime(this.sfxOn ? 0.05 : 0, this.ctx.currentTime, 0.3);
   }
 
   unlock() {
@@ -82,23 +82,12 @@ export class Audio {
     lfo.connect(lfoG);
     lfoG.connect(f.frequency);
     this.windGain = c.createGain();
-    this.windGain.gain.value = 0;
+    this.windGain.gain.value = 0.05;
     src.connect(f);
     f.connect(this.windGain);
     this.windGain.connect(this.master);
     src.start();
     lfo.start();
-    this.setWind();
-  }
-
-  // A faint winter wind that dies down as the seasons warm (silent by spring).
-  windLevel() {
-    if (!this.sfxOn) return 0;
-    return 0.016 * Math.max(0, 1 - (this.thaw || 0) / 8);
-  }
-
-  setWind() {
-    if (this.windGain) this.windGain.gain.setTargetAtTime(this.windLevel(), this.ctx.currentTime, 1.5);
   }
 
   canPlay(key, minGap) {
@@ -156,38 +145,31 @@ export class Audio {
               this.noise({ dur: 0.05, vol: 0.12, freq: 3000 });
             }
           } else if (ev.src === 'bonk' || ev.src === 'bonk2') {
-            if (this.canPlay('bonk', 0.11)) this.tone({ f: 120 + Math.random() * 40, f2: 55, type: 'sine', dur: 0.1, vol: 0.16 });
+            if (this.canPlay('bonk', 0.07)) this.tone({ f: 120 + Math.random() * 40, f2: 55, type: 'sine', dur: 0.1, vol: 0.18 });
           } else if (ev.src === 'sling') {
-            // A soft snowball "thup": mostly tone, a whisper of noise. Rate-limited so a crowd of
-            // Slingers reads as busy rather than as static.
-            if (this.canPlay('sling', 0.22)) {
-              this.tone({ f: 260 + Math.random() * 60, f2: 110, type: 'sine', dur: 0.08, vol: 0.08 });
-              this.noise({ dur: 0.03, vol: 0.03, freq: 900 });
-            }
+            if (this.canPlay('sling', 0.09)) this.noise({ dur: 0.08, vol: 0.12, freq: 1800, type: 'bandpass', q: 2 });
           }
           break;
         case 'crack':
-          // An icy "tink" rather than a hiss.
-          if (this.canPlay('crack', 0.3)) {
-            this.tone({ f: 1760 + Math.random() * 200, f2: 1100, type: 'triangle', dur: 0.12, vol: 0.07 });
-            this.noise({ dur: 0.05, vol: 0.05, freq: 5000, type: 'highpass' });
+          if (this.canPlay('crack', 0.12)) {
+            this.noise({ dur: 0.25, vol: 0.25, freq: 4000, type: 'highpass' });
+            this.tone({ f: 1400, f2: 300, type: 'square', dur: 0.08, vol: 0.05 });
           }
           break;
         case 'boom':
-          if (this.canPlay('boom', 0.5)) {
+          if (this.canPlay('boom', 0.2)) {
             this.tone({ f: 80, f2: 30, type: 'sine', dur: 0.5, vol: 0.5 });
             this.noise({ dur: 0.4, vol: 0.3, freq: 400 });
           }
           break;
         case 'dep':
-          if (this.canPlay('dep', 0.15)) this.tone({ f: 1200 + Math.random() * 600, type: 'sine', dur: 0.06, vol: 0.05 });
+          if (this.canPlay('dep', 0.11)) this.tone({ f: 1200 + Math.random() * 600, type: 'sine', dur: 0.06, vol: 0.05 });
           break;
         case 'catch':
           if (this.canPlay('catch', 0.15)) this.tone({ f: 1800 + Math.random() * 400, f2: 2600, type: 'sine', dur: 0.1, vol: 0.04 });
           break;
         case 'smoke':
-          // The heap is full most of the time, so overflow is only a rare, quiet rumble.
-          if (this.canPlay('smoke', 5)) this.noise({ dur: 0.4, vol: 0.025, freq: 250 });
+          if (this.canPlay('smoke', 0.6)) this.noise({ dur: 0.35, vol: 0.06, freq: 300 });
           break;
         case 'hire':
         case 'upgrade':
@@ -232,10 +214,7 @@ export class Audio {
 
   // Gentle generative music: pentatonic plucks, minor in winter → major in spring.
   update(thaw) {
-    if (thaw !== this.thaw) {
-      this.thaw = thaw;
-      this.setWind();
-    }
+    this.thaw = thaw;
     if (!this.ctx || !this.musicOn) return;
     const now = this.ctx.currentTime;
     if (now < this.nextNote) return;
