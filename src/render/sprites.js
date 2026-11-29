@@ -174,3 +174,57 @@ export function shade(hexCol, amt) {
 }
 
 export { makeCanvas, hash, vnoise };
+
+// ---------------------------------------------------------------- UI portraits
+const iconCache = {};
+
+/** A still 16×16 portrait of a Nub type with its tell-tale prop, for the UI (scale it up with
+ *  image-rendering: pixelated). Cached; callers should copy it (drawImage) rather than insert it. */
+export function unitIcon(type) {
+  if (iconCache[type]) return iconCache[type];
+  const c = makeCanvas(16, 16);
+  const g = c.getContext('2d');
+  const put = (x, y, w, h, col, a = 1) => {
+    g.globalAlpha = a;
+    g.fillStyle = col;
+    g.fillRect(x, y, w, h);
+    g.globalAlpha = 1;
+  };
+  if (type === 'wisp') {
+    put(3, 11, 1, 1, '#a0f5ff', 0.3);
+    put(4, 10, 1, 1, '#a0f5ff', 0.45);
+    put(6, 4, 4, 8, '#a0f5ff', 0.25);
+    put(4, 6, 8, 4, '#a0f5ff', 0.25);
+    put(5, 5, 6, 6, '#a0f5ff', 0.25);
+    put(6, 6, 4, 4, '#a0f5ff', 0.5);
+    put(7, 7, 2, 2, '#dffcff');
+  } else {
+    const spr = nubSprite(type, type === 'sling' ? 'act' : 'stand', 1);
+    let x = Math.round((16 - spr.width) / 2);
+    const y = 16 - spr.height;
+    if (type === 'bellows') {
+      x -= 2;
+      put(x + spr.width - 1, y + 3, 4, 3, '#7a4a26');
+      put(x + spr.width + 3, y + 4, 2, 1, '#4a2a16');
+    } else if (type === 'boulder') {
+      x += 3;
+      put(1, 11, 4, 4, '#a9bfd8');
+      put(1, 11, 3, 3, '#eef6ff');
+      put(1, 11, 1, 1, '#ffffff');
+    } else if (type === 'kite') {
+      x -= 3;
+      const k = NUB_COLORS.accent.kite;
+      put(12, 0, 3, 1, k);
+      put(11, 1, 5, 2, k);
+      put(12, 3, 3, 1, k);
+      put(13, 4, 1, 2, k);
+      put(13, 1, 1, 2, '#e0533d');
+      for (let i = 0; i < 4; i++) put(x + 5 + i, y + 2 - i * 2 + 6, 1, 1, '#ffffff', 0.5);
+    } else if (type === 'sling') {
+      put(x + spr.width - 2, y - 1, 2, 2, '#9fb8d4');
+    }
+    g.drawImage(spr, x, y);
+  }
+  iconCache[type] = c;
+  return c;
+}

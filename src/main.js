@@ -3,7 +3,7 @@ import { SIM_DT, SAVE_KEY, GROUND, BUILDINGS, HOARD_X, OFFLINE_MIN_SEC, POKE_MIN
 import { createState, serialize, deserialize, decodeSave, encodeSave } from './sim/state.js';
 import { tick } from './sim/game.js';
 import { poke, isOnEmber, sunmotePos, clickSunmote, applyOffline } from './sim/world.js';
-import { Renderer } from './render/renderer.js';
+import { Renderer, unitAnchor } from './render/renderer.js';
 import { UI } from './ui/ui.js';
 import { Audio } from './audio/audio.js';
 import { setNumberMode } from './ui/format.js';
@@ -209,6 +209,47 @@ function buildingAt(x, y) {
   return null;
 }
 
+// The Nub under the pointer (closest horizontally), or null. Boxes run from just above the
+// head to the feet; Kiters include their kite, Diggers sit a little underground.
+function unitAt(x, y) {
+  let best = null;
+  let bd = Infinity;
+  for (const u of S.units) {
+    const a = unitAnchor(u);
+    const half = u.type === 'kite' ? 6 : 5;
+    const bottom = u.type === 'dig' ? u.y + 6 : u.y + 3;
+    if (y < a.y - 3 || y > bottom) continue;
+    const d = Math.abs(x - u.x);
+    if (d <= half && d < bd) {
+      bd = d;
+      best = u;
+    }
+  }
+  return best;
+}
+
+// What the pointer is over, for the tooltip: a Nub wins over the building behind it.
+function thingAt(x, y) {
+  if (isOnEmber(x, y) || sunmoteAt(x, y)) return null;
+  const u = unitAt(x, y);
+  if (u) return { unit: u.type };
+  const b = buildingAt(x, y);
+  return b ? { building: b } : null;
+}
+
+let tipTimer = null;
+function showThing(t, e, sec = 0) {
+  clearTimeout(tipTimer);
+  if (!t) {
+    ui.hideTip();
+    renderer.setHover(null);
+    return;
+  }
+  ui.showTip(t, e.clientX, e.clientY);
+  renderer.setHover(t.unit || t.building);
+  if (sec) tipTimer = setTimeout(() => showThing(null), sec * 1000);
+}
+
 function sunmoteAt(x, y) {
   const p = sunmotePos(S);
   return p && Math.hypot(p.x - x, p.y - y) <= 12;
@@ -251,12 +292,19 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   const b = buildingAt(p.x, p.y);
-  if (b) ui.focusBuilding(b);
+  // Touch has no hover: a tap on a Nub shows what it is for a moment.
+  const u = e.pointerType !== 'mouse' && unitAt(p.x, p.y);
+  if (u) showThing({ unit: u.type }, e, 2.5);
+  else if (b) ui.focusBuilding(b);
 });
 canvas.addEventListener('pointermove', (e) => {
   const p = renderer.toWorld(e.clientX, e.clientY);
   if (holdTimer) holdPos = isOnEmber(p.x, p.y) ? p : null;
   canvas.style.cursor = isOnEmber(p.x, p.y) || sunmoteAt(p.x, p.y) || buildingAt(p.x, p.y) ? 'pointer' : 'default';
+  if (e.pointerType === 'mouse' && !holdTimer) showThing(thingAt(p.x, p.y), e);
+});
+canvas.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse') showThing(null);
 });
 window.addEventListener('pointerup', stopHold);
 window.addEventListener('pointercancel', stopHold);

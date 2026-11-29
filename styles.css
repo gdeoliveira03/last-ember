@@ -164,6 +164,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .goal-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(47, 41, 66, 0.8); }
 .goal-fill { display: block; height: 100%; width: 0; background: var(--st-progress); transition: width 0.25s linear; }
 
+/* Valley tooltip (hover a Nub or building; tap a Nub on touch) and Nub portraits. */
+#tip { position: absolute; z-index: 5; max-width: 260px; padding: var(--sp-4) var(--sp-5); background: rgba(16, 12, 24, 0.94); border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.4; color: var(--text); pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: var(--sp-2); }
+#tip[hidden] { display: none; }
+.tip-head { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-md); }
+.tip-head .muted { font-size: var(--fs-xs); margin-left: auto; padding-left: var(--sp-4); white-space: nowrap; }
+.portrait { width: 32px; height: 32px; image-rendering: pixelated; flex-shrink: 0; }
+.portrait.big { width: 32px; height: 32px; }
+.title-name { display: inline-flex; align-items: center; gap: var(--sp-4); }
+.card-title:has(.portrait) { align-items: center; }
+
 /* Village building picker: one chip per building; the panel shows the selected one. */
 .bpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: var(--sp-3); margin: 0 0 var(--sp-6); }
 .bchip { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: var(--sp-3) var(--sp-3) var(--sp-3) 7px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); cursor: pointer; text-align: left; min-width: 0; }

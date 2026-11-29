@@ -8,6 +8,7 @@ import * as E from '../sim/economy.js';
 import { computeStats, getStats, idleNubs, totalNubs, kin } from '../sim/stats.js';
 import { heapFill, collectorsWorking } from '../sim/world.js';
 import { fmt, fmtInt, fmtPct, fmtTime, fmtClock, setNumberMode } from './format.js';
+import { unitIcon } from '../render/sprites.js';
 
 // ------------------------------------------------------------------ tiny DOM helper
 function h(tag, attrs = {}, ...kids) {
@@ -36,6 +37,14 @@ function flashOnce(el, cls) {
 }
 
 const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+// A pixel portrait of a Nub type (copied from the cached sprite, scaled up crisply by CSS).
+function portrait(type, cls = 'portrait') {
+  const src = unitIcon(type);
+  const c = h('canvas', { class: cls, width: src.width, height: src.height, 'aria-hidden': 'true' });
+  c.getContext('2d').drawImage(src, 0, 0);
+  return c;
+}
 
 function setText(el, txt) {
   if (el._t !== txt) {
@@ -173,6 +182,7 @@ const HINTS = [
   { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || S.meta.perks.autopoke },
   { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
   { id: 'hire', text: 'Pick Bonkers in the Village tab and hire one to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
+  { id: 'whois', text: 'Not sure who is who? Hover over a Nub or a building in the valley (tap on phones). Hovering a building in the Village marks its Nubs.', when: (S) => new Set(S.units.map((u) => u.type)).size >= 2, done: (S, t) => t > 16 },
   { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow in the Hoard card: each one houses 2 Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
   { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
   { id: 'overflow', text: 'The heap is full: new cinders smoulder away. Hire collectors or dig a Deeper Pit.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
@@ -596,7 +606,14 @@ export class UI {
         class: `bchip ${kind}${sel ? ' active' : ''}`, type: 'button', role: 'tab', id: `bchip-${b}`, 'data-b': b,
         'aria-selected': sel ? 'true' : 'false', 'aria-controls': 'bview', tabindex: sel ? '0' : '-1',
         title: kind === 'locked' ? E.unlockText(b) : def.name,
-        onclick: () => this.selectBuilding(b),
+        onclick: () => {
+          this.selectBuilding(b);
+          if (kind !== 'locked') this.o.renderer?.pulse(b, 2.5);
+        },
+        onmouseenter: () => kind !== 'locked' && this.o.renderer?.setHover(b),
+        onmouseleave: () => this.o.renderer?.setHover(null),
+        onfocus: () => kind !== 'locked' && this.o.renderer?.setHover(b),
+        onblur: () => this.o.renderer?.setHover(null),
       }, h('span', { class: 'bc-name' }, name), sub, h('span', { class: 'bc-dot', 'aria-hidden': 'true' }));
       this.updaters.push(() => {
         let t;
@@ -784,7 +801,7 @@ export class UI {
     const S = this.S;
     const def = BUILDINGS[b];
     return h('div', { class: 'card new', id: `card-${b}` },
-      h('div', { class: 'card-title' }, h('span', {}, def.name), h('span', { class: 'tag-new' }, 'NEW')),
+      h('div', { class: 'card-title' }, h('span', { class: 'title-name' }, portrait(b), def.name), h('span', { class: 'tag-new' }, 'NEW')),
       h('p', { class: 'muted' }, def.desc),
       this.buyButton({
         label: `Build ${def.name}`,
@@ -805,7 +822,7 @@ export class UI {
       setText(count, `×${S.b[b].count}`);
       setText(line, `Each ${def.unit}: ${UNIT_LINE[b](this.st)}`);
     });
-    card.append(h('div', { class: 'card-title' }, h('span', {}, def.name), count), h('p', { class: 'muted' }, def.desc), line);
+    card.append(h('div', { class: 'card-title' }, h('span', { class: 'title-name' }, portrait(b), def.name), count), h('p', { class: 'muted' }, def.desc), line);
     const n = () => (this.buyN === 'max' ? Math.max(1, E.maxHires(S, b)) : this.buyN);
     card.append(this.buyButton({
       label: () => `Hire ${def.unit}${n() > 1 ? ` ×${n()}` : ''}`,
@@ -1205,6 +1222,13 @@ export class UI {
           break;
         }
         case 'hire':
+          if (S.b[ev.b].count - ev.n === 0) {
+            this.o.renderer?.pulse(ev.b, 5);
+            if (!S.hints[`met_${ev.b}`]) {
+              S.hints[`met_${ev.b}`] = true;
+              this.toast(`Your first ${BUILDINGS[ev.b].unit} is out in the valley: look for the arrow.`);
+            }
+          }
           for (const m of BUILDINGS[ev.b].kinship || []) {
             if (S.b[ev.b].count >= m.n && S.b[ev.b].count - ev.n < m.n) this.toast(`Kinship! ${m.desc}`, 'kin');
           }
@@ -1248,6 +1272,48 @@ export class UI {
       }
     }
     this.hintEl.hidden = !this.hint;
+  }
+
+  // Valley tooltip for a Nub ({ unit }) or a building ({ building }), placed next to the pointer.
+  showTip(t, clientX, clientY) {
+    const S = this.S;
+    const el = this.tipEl || (this.tipEl = document.getElementById('tip'));
+    const b = t.unit || t.building;
+    const def = BUILDINGS[b];
+    const key = t.unit ? `u:${b}:${S.b[b].count}` : `b:${b}:${S.b[b]?.count ?? 0}`;
+    if (el._key !== key) {
+      el._key = key;
+      const kids = [];
+      if (t.unit) {
+        kids.push(h('div', { class: 'tip-head' }, portrait(b, 'portrait big'), h('b', {}, def.unit), h('span', { class: 'muted' }, `×${S.b[b].count} · ${def.name}`)));
+        kids.push(h('div', {}, def.desc));
+      } else if (b === 'hoard') {
+        kids.push(h('div', { class: 'tip-head' }, h('b', {}, 'Hoard')));
+        kids.push(h('div', {}, def.desc));
+        kids.push(h('div', { class: 'muted' }, 'Click to open Burrows and Hoard upgrades.'));
+      } else {
+        kids.push(h('div', { class: 'tip-head' }, portrait(b, 'portrait big'), h('b', {}, def.name), h('span', { class: 'muted' }, `${S.b[b].count} ${def.unit}${S.b[b].count === 1 ? '' : 's'}`)));
+        kids.push(h('div', {}, def.desc));
+        kids.push(h('div', { class: 'muted' }, 'Click to open it in the Village.'));
+      }
+      el.replaceChildren(...kids);
+    }
+    el.hidden = false;
+    // Next to the pointer, flipped to stay inside the playfield.
+    const view = el.parentElement.getBoundingClientRect();
+    const w = el.offsetWidth;
+    const hgt = el.offsetHeight;
+    let x = clientX - view.left + 14;
+    let y = clientY - view.top + 16;
+    if (x + w > view.width - 4) x = clientX - view.left - w - 14;
+    if (y + hgt > view.height - 4) y = clientY - view.top - hgt - 12;
+    el.style.left = `${Math.max(4, x)}px`;
+    el.style.top = `${Math.max(4, y)}px`;
+  }
+
+  hideTip() {
+    const el = this.tipEl || (this.tipEl = document.getElementById('tip'));
+    el.hidden = true;
   }
 
   focusBuilding(b) {

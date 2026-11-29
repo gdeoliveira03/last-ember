@@ -11,6 +11,16 @@ import { getStats } from '../sim/stats.js';
 import { fmt } from '../ui/format.js';
 
 const MAX_FX = 1500;
+
+/** Where a Nub's head is (world px), for hover hit-tests and "these are your X" arrows. */
+export function unitAnchor(u) {
+  switch (u.type) {
+    case 'kite': return { x: u.x + 2, y: u.y - 20 };
+    case 'wisp': return { x: u.x, y: u.y - 3 };
+    case 'dig': return { x: u.x, y: u.y - 4 };
+    default: return { x: u.x, y: u.y - 9 };
+  }
+}
 const TAU = Math.PI * 2;
 const rnd = Math.random;
 
@@ -48,7 +58,44 @@ export class Renderer {
     this.particles = 'high';
     this.shakeOn = true;
     this.pokeTextT = 0;
+    this.hlHover = null; // building id whose Nubs are marked while something is hovered
+    this.hlPulse = null; // { b, until }: a timed mark (first hire, chip tap)
     for (let i = 0; i < 140; i++) this.precip.push(this.newPrecip(true));
+  }
+
+  /** Mark every Nub of building `b` (and the building) while hovered; null clears. */
+  setHover(b) {
+    this.hlHover = b || null;
+  }
+
+  /** Mark building `b`'s Nubs for a few seconds. */
+  pulse(b, sec = 4) {
+    this.hlPulse = { b, until: this.time + sec };
+  }
+
+  drawHighlight(g, S) {
+    let b = this.hlHover;
+    if (!b && this.hlPulse && this.time < this.hlPulse.until) b = this.hlPulse.b;
+    if (!b) return;
+    const bob = Math.round(Math.sin(this.time * 6) * 1.5);
+    const arrow = (ax, ay) => {
+      const x = Math.round(ax);
+      const y = Math.round(ay) + bob;
+      g.fillStyle = '#1a1420';
+      g.fillRect(x - 3, y - 1, 7, 3);
+      g.fillRect(x - 2, y + 2, 5, 1);
+      g.fillRect(x - 1, y + 3, 3, 1);
+      g.fillStyle = '#ffcf6a';
+      g.fillRect(x - 2, y, 5, 1);
+      g.fillRect(x - 1, y + 1, 3, 1);
+      g.fillRect(x, y + 2, 1, 1);
+    };
+    for (const u of S.units) {
+      if (u.type !== b) continue;
+      const a = unitAnchor(u);
+      arrow(a.x, a.y - 6);
+    }
+    if (b === 'hoard' || S.b[b]?.built) arrow(b === 'hoard' ? HOARD_X : BUILDINGS[b].x, GROUND - 46);
   }
 
   setOptions(settings) {
@@ -390,6 +437,7 @@ export class Renderer {
     this.drawUnits(g, S, alpha, dt);
     this.drawProjectiles(g, S);
     this.drawSparks(g, S);
+    this.drawHighlight(g, S);
     this.drawSunmote(g, S);
     this.drawFx(g, dt);
     this.drawPrecip(g, dt);
