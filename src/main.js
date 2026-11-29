@@ -118,6 +118,7 @@ if (loaded && S.savedAt > 0) {
     flushEvents(true);
   }
 }
+ui.maybeIntro(); // the "How to play" intro, once (waits for the Welcome back dialog)
 
 // ---------------------------------------------------------------- loop
 function flushEvents(uiOnly = false) {
@@ -319,6 +320,8 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     const a = -0.3 - Math.random() * 1.1;
     playerPoke(EMBER_X + Math.cos(a) * EMBER_R, EMBER_Y + Math.sin(a) * EMBER_R);
+  } else if (e.code === 'KeyH') {
+    ui.showGuide();
   } else if (e.code === 'KeyS' && S.sunmote.active) {
     // Keyboard way to catch a Sunmote (otherwise mouse/touch only).
     clickSunmote(S);

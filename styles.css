@@ -97,7 +97,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ---------------------------------------------------------- panel */
 #panel { position: relative; width: clamp(330px, 28vw, 430px); flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-.tabs { display: flex; border-bottom: 1px solid var(--line); background: #110e19; }
+.panel-head { display: flex; border-bottom: 1px solid var(--line); background: #110e19; }
+.tabs { display: flex; flex: 1; min-width: 0; }
+.help-btn { flex: none; width: 40px; background: none; border: 0; border-left: 1px solid var(--line); color: var(--muted); font-weight: 800; font-size: var(--fs-lg); cursor: pointer; }
+.help-btn:hover { color: var(--ember2); }
+.help-btn:focus-visible { outline-offset: -3px; }
 .tab { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 11px 4px; cursor: pointer; color: var(--muted); font-weight: 600; font-size: var(--fs-md); }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--ember2); border-bottom-color: var(--ember); }
@@ -241,6 +245,30 @@ input[type='text'] { width: 100%; background: #0f0c16; border: 1px solid var(--l
 .modal p { font-size: 14px; line-height: 1.45; margin: 6px 0; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .ending .big { font-size: 16px; font-weight: 700; color: var(--ember2); }
+/* How to play / intro guide */
+.modal:has(.guide) { width: min(92vw, 520px); }
+.modal-buttons:empty { display: none; }
+.guide { display: flex; flex-direction: column; gap: var(--sp-6); }
+.g-page { min-height: 220px; }
+.g-page p { font-size: 14px; line-height: 1.55; margin: 0 0 var(--sp-5); color: var(--text); }
+.g-nubs { display: flex; gap: var(--sp-5); margin: var(--sp-2) 0 var(--sp-6); }
+.g-nubs .portrait { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); padding: 4px; box-sizing: content-box; width: 40px; height: 40px; }
+.g-flow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin: var(--sp-2) 0 var(--sp-6); }
+.g-step { padding: var(--sp-2) var(--sp-4); background: var(--card2); border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: 700; color: var(--ember2); white-space: nowrap; }
+.g-arrow { color: var(--muted); }
+.g-terms { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-3) var(--sp-6); margin: 0; font-size: var(--fs-md); max-height: 52vh; overflow-y: auto; }
+.g-term { display: contents; }
+.g-term dt { color: var(--ember2); font-weight: 700; }
+.g-term dd { margin: 0; text-align: left; color: var(--text); line-height: 1.4; }
+.g-nav { display: flex; align-items: center; gap: var(--sp-4); }
+.g-gap { flex: 1; }
+.g-dots { display: flex; gap: 6px; }
+.g-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.g-dots span.on { background: var(--ember); }
+.btn.ghost { background: none; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--text); }
+[hidden] { display: none !important; }
+
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 
 /* Phones / narrow windows: the HUD becomes a strip above the playfield and the hint a bar
@@ -266,7 +294,8 @@ input[type='text'] { width: 100%; background: #0f0c16; border: 1px solid var(--l
 
 /* Touch / narrow: every control is at least 44px tall. */
 @media (max-width: 900px), (pointer: coarse) {
-  .tab { min-height: 44px; }
+  .tab, .help-btn { min-height: 44px; }
+  .help-btn { width: 44px; }
   .chipbtn { min-height: 44px; min-width: 52px; padding: 0 var(--sp-6); font-size: var(--fs-md); }
   .btn, select { min-height: 44px; }
   .rekindle-quick { position: relative; min-height: 32px; }

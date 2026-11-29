@@ -54,40 +54,42 @@ function setText(el, txt) {
 }
 
 // What each upgrade changes, for "current → next" display.
+// Upgrade previews: [stat, how to show a value, what it is]. Shown as "15 → 18 damage per poke".
+const x1 = (v) => `×${v.toFixed(1)}`;
 const EFFECT = {
-  stick: ['pokeDmg', (v) => `${fmt(v)} dmg`],
-  pit: ['heapCap', (v) => `${fmt(v)} cap`],
-  polish: ['valuePerPiece', (v) => `×${fmt(v)}`],
-  heads: ['bonkDmg', (v) => `${fmt(v)} dmg`],
-  legs: ['bonkSpeed', (v) => `${fmt(v)} px/s`],
-  double: ['bonkDouble', (v) => fmtPct(v)],
-  baskets: ['haulCap', (v) => `${fmt(v)} carry`],
-  feet: ['haulSpeed', (v) => `${fmt(v)} px/s`],
-  sleds: ['sledMult', (v) => `×${v.toFixed(1)}`],
-  packed: ['slingDmg', (v) => `${fmt(v)} dmg`],
-  arm: ['slingInterval', (v) => `${v.toFixed(2)}s`],
-  freeze: ['chillPerHit', (v) => `${v} chill`],
-  lungs: ['heatPerPuffer', (v) => `${v.toFixed(2)} heat/s`],
-  insul: ['heatDecay', (v) => `${(v * 100).toFixed(1)}%/s decay`],
-  sear: ['crackMult', (v) => `×${v.toFixed(1)}`],
-  scoop: ['kiteCap', (v) => `${fmt(v)} carry`],
-  frames: ['kiteSpill', (v) => `${fmtPct(v)} spill`],
-  tail: ['kiteSpeed', (v) => `${fmt(v)} px/s`],
-  claws: ['digRate', (v) => `${fmt(v)}/s`],
-  hotrock: ['heatFromDiggers', (v) => `+${v.toFixed(1)} heat/s`],
-  heavy: ['boulderDmg', (v) => `${fmt(v)} dmg`],
-  downhill: ['boulderSpeed', (v) => `${fmt(v)} px/s`],
-  bright: ['wispCap', (v) => `${fmt(v)} per catch`],
-  fresh: ['wispFresh', (v) => `×${v.toFixed(1)} value`],
+  stick: ['pokeDmg', fmt, 'damage per poke'],
+  pit: ['heapCap', fmt, 'heap size'],
+  polish: ['valuePerPiece', (v) => `×${fmt(v)}`, 'cinder value'],
+  heads: ['bonkDmg', fmt, 'damage per bonk'],
+  legs: ['bonkSpeed', fmt, 'speed'],
+  double: ['bonkDouble', fmtPct, 'double-bonk chance'],
+  baskets: ['haulCap', fmt, 'carried per trip'],
+  feet: ['haulSpeed', fmt, 'speed'],
+  sleds: ['sledMult', x1, 'return speed'],
+  packed: ['slingDmg', fmt, 'damage per snowball'],
+  arm: ['slingInterval', (v) => `${v.toFixed(2)}s`, 'between throws'],
+  freeze: ['chillPerHit', (v) => `${v}`, 'chill per snowball'],
+  lungs: ['heatPerPuffer', (v) => v.toFixed(2), 'heat/s per Puffer'],
+  insul: ['heatDecay', (v) => `${(v * 100).toFixed(1)}%`, 'heat lost per second'],
+  sear: ['crackMult', x1, 'crack damage'],
+  scoop: ['kiteCap', fmt, 'carried per trip'],
+  frames: ['kiteSpill', fmtPct, 'dropped on the way'],
+  tail: ['kiteSpeed', fmt, 'speed'],
+  claws: ['digRate', fmt, 'dug per second'],
+  hotrock: ['heatFromDiggers', (v) => `+${v.toFixed(1)}`, 'heat/s'],
+  heavy: ['boulderDmg', fmt, 'damage per boulder'],
+  downhill: ['boulderSpeed', fmt, 'speed'],
+  bright: ['wispCap', fmt, 'per catch'],
+  fresh: ['wispFresh', x1, 'value'],
 };
 
 const UNIT_LINE = {
   bonk: (st) => `${fmt(st.bonkDmg)} dmg per bonk`,
-  haul: (st) => `carries ${fmt(st.haulCap)} at ${fmt(st.haulSpeed)} px/s`,
+  haul: (st) => `carries ${fmt(st.haulCap)} per trip`,
   sling: (st) => `${fmt(st.slingDmg)} dmg per snowball, every ${st.slingInterval.toFixed(1)}s`,
-  bellows: (st) => `+${st.heatPerPuffer.toFixed(2)} Heat/s each`,
-  kite: (st) => `carries ${fmt(st.kiteCap)}, spills ${fmtPct(st.kiteSpill)}`,
-  dig: (st) => `digs ${fmt(st.digRate)}/s`,
+  bellows: (st) => `heats the Ember +${st.heatPerPuffer.toFixed(2)}/s`,
+  kite: (st) => `carries ${fmt(st.kiteCap)}, drops ${fmtPct(st.kiteSpill)} on the way`,
+  dig: (st) => `digs ${fmt(st.digRate)} cinders/s`,
   boulder: (st) => `${fmt(st.boulderDmg)} dmg per boulder`,
   wisp: (st) => `${fmt(st.wispCap)} per catch, ${st.wispRate.toFixed(1)} catches/s`,
 };
@@ -101,7 +103,7 @@ function effectPair(S, b, id, n = 1) {
   const next = computeStats(S)[e[0]];
   if (lv) S.b[b].up[id] = lv;
   else delete S.b[b].up[id];
-  return `${e[1](cur)} → ${e[1](next)}`;
+  return `${e[1](cur)} → ${e[1](next)} ${e[2]}`;
 }
 
 // What one more unit of each type adds, as a stat (not an income estimate).
@@ -111,10 +113,10 @@ const HIRE_METRIC = {
   sling: DMG,
   boulder: DMG,
   haul: { v: (S, st) => st.haulCap * S.b.haul.count, f: (d) => `+${fmt(d)} carried per trip` },
-  kite: { v: (S, st) => st.kiteCap * (1 - st.kiteSpill) * S.b.kite.count, f: (d) => `+${fmt(d)} per trip after spill` },
+  kite: { v: (S, st) => st.kiteCap * (1 - st.kiteSpill) * S.b.kite.count, f: (d) => `+${fmt(d)} delivered per trip` },
   dig: { v: (S, st) => st.digRate * S.b.dig.count, f: (d) => `+${fmt(d)}/s dug` },
   wisp: { v: (S, st) => st.wispCap * st.wispRate * S.b.wisp.count, f: (d) => `+${fmt(d)}/s caught` },
-  bellows: { v: (S, st) => st.heatGain, f: (d) => `+${d.toFixed(2)} Heat/s` },
+  bellows: { v: (S, st) => st.heatGain, f: (d) => `+${d.toFixed(2)} heat/s` },
 };
 
 // Evaluate fn(stats) as if `mutate` had happened, then undo it. Never touches the stats cache.
@@ -144,12 +146,12 @@ function hireDelta(S, b, n) {
 function burrowDelta(S, n) {
   const cur = getStats(S).huddle;
   const next = valueIf(S, () => { S.burrows += n; }, () => { S.burrows -= n; }, (st) => st.huddle);
-  return `Houses ${NUBS_PER_BURROW * n} Nubs · Huddle +${fmtPct(next - cur)} (all Nub work)`;
+  return `Houses ${NUBS_PER_BURROW * n} Nubs · all Nubs work +${fmtPct(next - cur)} harder (Huddle)`;
 }
 
 function effectNow(S, id) {
   const e = EFFECT[id];
-  return e ? e[1](getStats(S)[e[0]]) : null;
+  return e ? `${e[1](getStats(S)[e[0]])} ${e[2]}` : null;
 }
 
 // ------------------------------------------------------------------ buy-row states
@@ -183,13 +185,13 @@ const HINTS = [
   { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
   { id: 'hire', text: 'Pick Bonkers in the Village tab and hire one to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
   { id: 'whois', text: 'Not sure who is who? Hover over a Nub or a building in the valley (tap on phones). Hovering a building in the Village marks its Nubs.', when: (S) => new Set(S.units.map((u) => u.type)).size >= 2, done: (S, t) => t > 16 },
-  { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow in the Hoard card: each one houses 2 Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
+  { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow (Hoard, in the Village tab): each one houses 2 more Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
   { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
   { id: 'overflow', text: 'The heap is full: new cinders smoulder away. Hire collectors or dig a Deeper Pit.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
   { id: 'thaw1', text: 'Thaw! New cinders are worth ×3, and you earned a Heartcoal. Spend it in the Hearth tab.', when: (S) => S.thaw >= 1, done: (S, t) => Object.keys(S.hearth).length > 0 || t > 20 },
   { id: 'sunmote', text: 'A golden Sunmote! Click it (or press S) before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
   { id: 'rekindle', text: 'The stars are watching. Rekindle in the Stars tab: start over, keeping permanent Starlight upgrades and automation.', when: (S) => S.meta.bestThaw >= REKINDLE_MIN_THAW, done: (S, t) => S.meta.runs > 1 || t > 25 },
-  { id: 'foreman', text: "Foreman's Whistle: set a heap % in the Hoard card. Collectors wait until the heap is that full, so more burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
+  { id: 'foreman', text: "Foreman’s Whistle: set a heap % in the Hoard. Collectors wait until the heap is that full, so more of it burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
 ];
 
 let modalSeq = 0;
@@ -228,7 +230,8 @@ export class UI {
     this.tabsEl = h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Panels', onkeydown: (e) => this.tabKey(e) });
     this.body = h('div', { class: 'tab-body', role: 'tabpanel', id: 'tab-body', tabindex: '0' });
     this.saveInd = h('div', { class: 'save-ind', 'aria-hidden': 'true' });
-    this.panel.append(this.tabsEl, this.body, this.saveInd);
+    const help = h('button', { class: 'help-btn', type: 'button', 'aria-label': 'How to play', title: 'How to play (H)', onclick: () => this.showGuide() }, '?');
+    this.panel.append(h('div', { class: 'panel-head' }, this.tabsEl, help), this.body, this.saveInd);
     setNumberMode(this.S.settings.numbers);
     this.update(true);
   }
@@ -721,7 +724,7 @@ export class UI {
     const card = h('div', { class: 'card', id: 'card-hoard' });
     const title = h('div', { class: 'card-title' }, h('span', {}, 'Hoard & Burrows'));
     const info = h('p', { class: 'muted' });
-    this.updaters.push(() => setText(info, `${S.burrows} Burrow${S.burrows === 1 ? '' : 's'} house ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: +${fmtPct(this.st.huddle - 1)} to all Nub work. Cinder value ×${fmt(this.st.valuePerPiece)}.`));
+    this.updaters.push(() => setText(info, `${S.burrows} Burrow${S.burrows === 1 ? ' houses' : 's house'} ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: all Nubs work +${fmtPct(this.st.huddle - 1)} harder (more Nubs, more effort). Cinder value ×${fmt(this.st.valuePerPiece)}.`));
     card.append(title, info);
     // ×10/×100 stop at the hillside's limit rather than refusing outright.
     const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows)));
@@ -844,7 +847,7 @@ export class UI {
         });
         kl.append(li);
       }
-      card.append(h('div', { class: 'kin-title' }, 'Kinship'), kl);
+      card.append(h('div', { class: 'kin-title' }, 'Kinship · bonuses for having many'), kl);
     }
     const autos = h('div', { class: 'controls' });
     if (S.meta.perks.autohire) autos.append(this.toggle('Auto-hire', () => E.autoOn(S, 'hire', b), (v) => E.setAuto(S, 'hire', b, v)));
@@ -1049,7 +1052,8 @@ export class UI {
         h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'About'),
       h('p', { class: 'muted' }, 'Last Ember: a small, finishable incremental game. Strike the Ember, carry its cinders, let the rest warm the frozen ground, and bring back the sun.'),
-      h('p', { class: 'muted' }, 'Keys: Space = poke · S = catch a Sunmote · 1–5 = tabs (←/→ inside the tab bar).')));
+      h('p', { class: 'muted' }, 'Keys: Space = poke · S = catch a Sunmote · H = how to play · 1–5 = tabs (←/→ inside the tab bar).'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.showGuide() }, 'How to play'))));
     return wrap;
   }
 
@@ -1177,6 +1181,104 @@ export class UI {
     while (this.toasts.childNodes.length > 4) this.toasts.firstChild.remove();
     setTimeout(() => t.classList.add('out'), 3200);
     setTimeout(() => t.remove(), 3800);
+  }
+
+  // ---------------------------------------------------------------- guide
+  // The intro (first visit) and the reopenable "How to play": the world, the cinder loop,
+  // Warmth and Thaws, the goal, then a plain-words glossary.
+  guidePages() {
+    const flow = (...steps) => h('div', { class: 'g-flow', 'aria-hidden': 'true' },
+      ...steps.flatMap((st, i) => (i ? [h('span', { class: 'g-arrow' }, '→'), h('span', { class: 'g-step' }, st)] : [h('span', { class: 'g-step' }, st)])));
+    const nubs = (...types) => h('div', { class: 'g-nubs', 'aria-hidden': 'true' }, ...types.map((t) => portrait(t, 'portrait big')));
+    const p = (t) => h('p', {}, t);
+    const term = (name, text) => h('div', { class: 'g-term' }, h('dt', {}, name), h('dd', {}, text));
+    return [
+      { title: 'The last Ember', body: [
+        nubs('bonk', 'haul', 'sling', 'bellows', 'kite'),
+        p('The sun has gone out. All that is left is one glowing Ember, half-buried in a frozen valley.'),
+        p('You look after the Nubs: small round folk who would very much like it to be spring again.'),
+      ] },
+      { title: 'Cinders are your money', body: [
+        flow('Poke the Ember', 'Heap', 'Haulers', 'Hoard'),
+        p('Click the Ember (or hold Space) and cinders fly out onto a heap. Haulers carry them to the Hoard on the right, and only delivered cinders can be spent.'),
+        p('Spend them in the Village: hire more Nubs, dig Burrows to house them, and buy upgrades. Bonkers hit the Ember for you; later Nubs bring new tricks.'),
+      ] },
+      { title: 'Leftovers keep you warm', body: [
+        flow('Heap burns', 'Warmth', 'Thaw'),
+        p('Cinders left on the heap slowly burn. That warms the ground: fill the Warmth bar at the top and the valley Thaws.'),
+        p('Each Thaw makes new cinders worth 3× more, unlocks new kinds of Nubs and gives you a Heartcoal to spend in the Hearth. So you balance two things: collect cinders to spend, or let them burn to move toward spring.'),
+      ] },
+      { title: 'Bring back the sun', body: [
+        flow(`${MAX_THAW} Thaws`, 'Spring', '☀ Sunspire'),
+        p(`After ${MAX_THAW} Thaws it is spring. Build the Sunspire and throw the Ember back into the sky to finish the game (about 8 hours of focused play; the valley keeps working while you are away).`),
+        p(`From Thaw ${REKINDLE_MIN_THAW} you can Rekindle: start a new winter and earn Starlight for permanent upgrades and automation. Each run goes faster than the last.`),
+        p('Lost? The Next goal at the bottom of the valley always says what to aim for. Hover over any Nub to see what it does, and press ? or H to read this again.'),
+      ] },
+      { title: 'Words you will see', glossary: true, body: [
+        h('dl', { class: 'g-terms' },
+          term('Cinders', 'Your money. They only count once delivered to the Hoard.'),
+          term('Heap', 'Where cinders land. When it is full, new cinders spill off and are lost.'),
+          term('Warmth', 'The top bar. Fills as the heap burns. Full Warmth = a Thaw.'),
+          term('Thaw', 'A step toward spring: cinders worth 3× more, new Nubs, +1 Heartcoal.'),
+          term('Nubs, Burrows', 'Your workers. Each Burrow houses 2. Hiring gives an idle Nub a job.'),
+          term('Huddle', 'Every Nub you house makes all Nubs work 1% harder.'),
+          term('Heat 🔥', 'Puffers heat the Ember: more cinders per hit and a faster-burning heap.'),
+          term('Chill ❄', 'Snowballs chill the Ember, and Bonkers hit a chilled Ember harder.'),
+          term('Crack', 'A snowball hitting a very hot Ember (Heat 40+): a big burst of damage.'),
+          term('Kinship', 'Bonuses for having 10 or 25 of the same Nub.'),
+          term('Sunmote', 'A golden spark that drifts by now and then. Click it (or press S) for a gift.'),
+          term('Heartcoal', 'Earned each Thaw. Spend them in the Hearth on big boosts for the current run.'),
+          term('Rekindle, Starlight', `From Thaw ${REKINDLE_MIN_THAW}: start over for Starlight, spent in Stars on upgrades that last forever.`)),
+      ] },
+    ];
+  }
+
+  showGuide({ intro = false } = {}) {
+    if (this.modalRoot.querySelector('.guide')) return;
+    const pages = this.guidePages().filter((pg) => !(intro && pg.glossary));
+    let i = 0;
+    const page = h('div', { class: 'g-page' });
+    const dots = h('div', { class: 'g-dots', 'aria-hidden': 'true' }, ...pages.map(() => h('span')));
+    const back = h('button', { class: 'btn', type: 'button' }, 'Back');
+    const next = h('button', { class: 'btn primary', type: 'button' }, 'Next');
+    const skip = h('button', { class: 'btn ghost', type: 'button' }, intro ? 'Skip' : 'Close');
+    const title = h('span');
+    let close = null;
+    const show = () => {
+      const pg = pages[i];
+      setText(title, pg.title);
+      page.replaceChildren(...pg.body);
+      [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
+      back.hidden = i === 0;
+      next.textContent = i === pages.length - 1 ? (intro ? 'Let’s go' : 'Done') : 'Next';
+      skip.hidden = i === pages.length - 1;
+    };
+    back.addEventListener('click', () => { if (i > 0) { i--; show(); next.focus(); } });
+    next.addEventListener('click', () => {
+      if (i < pages.length - 1) {
+        i++;
+        show();
+      } else close();
+    });
+    skip.addEventListener('click', () => close());
+    const body = h('div', { class: 'guide' }, page, h('div', { class: 'g-nav' }, skip, dots, h('span', { class: 'g-gap' }), back, next));
+    body.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' && i < pages.length - 1) { i++; show(); }
+      else if (e.key === 'ArrowLeft' && i > 0) { i--; show(); }
+    });
+    show();
+    close = this.modal(title, body, [], { onClose: () => { this.S.hints.intro = true; } });
+    setTimeout(() => next.focus(), 40); // start on Next, not Skip
+  }
+
+  // First visit (or a save from before the guide existed): show the intro once no other dialog is up.
+  maybeIntro() {
+    if (this.S.hints.intro) return;
+    if (this.modalRoot.querySelector('.modal-back')) {
+      setTimeout(() => this.maybeIntro(), 400);
+      return;
+    }
+    this.showGuide({ intro: true });
   }
 
   showOffline(r) {
