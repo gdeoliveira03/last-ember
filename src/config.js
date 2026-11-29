@@ -69,7 +69,7 @@ export const BUILDINGS = {
     unlock: {},
     buildCost: 0,
     upgrades: [
-      { id: 'stick', name: 'Pointy Stick', base: 15, growth: 1.6, max: [8, 4], desc: 'Poke damage +3 base.' },
+      { id: 'stick', name: 'Pointy Stick', base: 15, growth: 1.6, max: [8, 4], desc: 'Base poke damage +3 (before Huddle and other bonuses).' },
       { id: 'pit', name: 'Deeper Pit', base: 60, growth: 1.75, max: [12, 8], desc: 'Heap capacity +40% of base.' },
       { id: 'polish', name: 'Polish', base: 400, growth: 2.4, max: [3, 2], desc: 'Cinder value +15%.' },
     ],
@@ -84,7 +84,7 @@ export const BUILDINGS = {
     buildCost: 0,
     hire: { base: 10, growth: 1.3 },
     upgrades: [
-      { id: 'heads', name: 'Harder Heads', base: 25, growth: 1.6, max: [8, 4], desc: 'Bonk damage +1 (+100% of base).' },
+      { id: 'heads', name: 'Harder Heads', base: 25, growth: 1.6, max: [8, 4], desc: 'Bonk damage +100% of base.' },
       { id: 'legs', name: 'Springy Legs', base: 80, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Move & hop speed +12%.' },
       { id: 'double', name: 'Double Bonk', base: 3000, growth: 2.4, max: [1, 1], req: 2, maxAbs: 8, desc: '+8% chance to bonk twice.' },
     ],
@@ -103,7 +103,7 @@ export const BUILDINGS = {
     buildCost: 0,
     hire: { base: 8, growth: 1.3 },
     upgrades: [
-      { id: 'baskets', name: 'Bigger Baskets', base: 20, growth: 1.6, max: [8, 4], desc: 'Carry capacity +6 (+100% of base).' },
+      { id: 'baskets', name: 'Bigger Baskets', base: 20, growth: 1.6, max: [8, 4], desc: 'Hauler carry capacity +100% of base.' },
       { id: 'feet', name: 'Quick Feet', base: 60, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Walk speed +12%.' },
       { id: 'foreman', name: "Foreman's Whistle", base: 250, growth: 1, max: [1, 0], desc: 'Collectors (Haulers, Kiters, Diggers) only work while the heap is above a fill % you choose.' },
       { id: 'sleds', name: 'Sleds', base: 5000, growth: 1, max: [1, 0], req: 2, desc: 'Return trips +60% faster.' },
@@ -123,7 +123,7 @@ export const BUILDINGS = {
     buildCost: 50,
     hire: { base: 40, growth: 1.32 },
     upgrades: [
-      { id: 'packed', name: 'Packed Snow', base: 120, growth: 1.6, max: [8, 4], desc: 'Snowball damage +3 (+100% of base).' },
+      { id: 'packed', name: 'Packed Snow', base: 120, growth: 1.6, max: [8, 4], desc: 'Snowball damage +100% of base.' },
       { id: 'arm', name: 'Quick Arm', base: 300, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Throw 8% faster.' },
       { id: 'freeze', name: 'Deep Freeze', base: 2500, growth: 3, max: [1, 1], maxAbs: 4, desc: '+1 Chill per hit.' },
     ],
@@ -161,7 +161,7 @@ export const BUILDINGS = {
     buildCost: 2e4,
     hire: { base: 1.5e4, growth: 1.3 },
     upgrades: [
-      { id: 'scoop', name: 'Big Scoops', base: 3e4, growth: 1.6, max: [8, 4], desc: 'Carry capacity +40 (+100% of base).' },
+      { id: 'scoop', name: 'Big Scoops', base: 3e4, growth: 1.6, max: [8, 4], desc: 'Kiter carry capacity +100% of base.' },
       { id: 'frames', name: 'Sturdy Frames', base: 5e4, growth: 1.9, max: [2, 1], maxAbs: 6, desc: 'Spill −5%.' },
       { id: 'tail', name: 'Tailwind', base: 8e4, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Flight speed +12%.' },
     ],
@@ -180,8 +180,8 @@ export const BUILDINGS = {
     buildCost: 3e5,
     hire: { base: 2.5e5, growth: 1.3 },
     upgrades: [
-      { id: 'claws', name: 'Sharp Claws', base: 5e5, growth: 1.6, max: [8, 4], desc: 'Dig rate +3/s (+100% of base).' },
-      { id: 'hotrock', name: 'Hot Rocks', base: 1.5e6, growth: 2.4, max: [2, 1], maxAbs: 6, desc: 'Each Digger adds +0.3 Heat/s.' },
+      { id: 'claws', name: 'Sharp Claws', base: 5e5, growth: 1.6, max: [8, 4], desc: 'Dig rate +100% of base.' },
+      { id: 'hotrock', name: 'Hot Rocks', base: 1.5e6, growth: 2.4, max: [2, 1], maxAbs: 6, desc: 'Each Digger adds +0.3 Heat/s per level.' },
     ],
     kinship: [
       { n: 10, id: 'dig10', desc: 'Soft Ground: burn rate +20%' },

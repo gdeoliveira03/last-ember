@@ -109,9 +109,13 @@ test('U2: number formatting never shows NaN/Infinity/undefined', () => {
       assert.ok(!/NaN|undefined|null/.test(s), `${f.name}(${v}) = ${s}`);
     }
   }
+  // Three significant digits with zeros kept (stable width), always rounded down.
   assert.equal(fmt(1234), '1.23K');
-  assert.equal(fmt(999999), '1M');
-  assert.equal(fmt(2.5e9), '2.5B');
+  assert.equal(fmt(1000), '1.00K');
+  assert.equal(fmt(999999), '999K');
+  assert.equal(fmt(2.5e9), '2.50B');
+  assert.equal(fmt(9.99), '9.9');
+  assert.equal(fmt(0.7 * 3), '2.1');
 });
 
 test('C1: zero runtime dependencies', () => {

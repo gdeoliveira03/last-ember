@@ -84,6 +84,49 @@ function effectPair(S, b, id) {
   return `${e[1](cur)} → ${e[1](next)}`;
 }
 
+// What one more unit of each type adds, as a stat (not an income estimate).
+const DMG = { v: (S, st) => st.dps, f: (d) => `+${fmt(d)} dmg/s` };
+const HIRE_METRIC = {
+  bonk: DMG,
+  sling: DMG,
+  boulder: DMG,
+  haul: { v: (S, st) => st.haulCap * S.b.haul.count, f: (d) => `+${fmt(d)} carried per trip` },
+  kite: { v: (S, st) => st.kiteCap * (1 - st.kiteSpill) * S.b.kite.count, f: (d) => `+${fmt(d)} per trip after spill` },
+  dig: { v: (S, st) => st.digRate * S.b.dig.count, f: (d) => `+${fmt(d)}/s dug` },
+  wisp: { v: (S, st) => st.wispCap * st.wispRate * S.b.wisp.count, f: (d) => `+${fmt(d)}/s caught` },
+  bellows: { v: (S, st) => st.heatGain, f: (d) => `+${d.toFixed(2)} Heat/s` },
+};
+
+// Evaluate fn(stats) as if `mutate` had happened, then undo it. Never touches the stats cache.
+function valueIf(S, mutate, undo, fn) {
+  mutate();
+  try {
+    return fn(computeStats(S));
+  } finally {
+    undo();
+  }
+}
+
+function hireDelta(S, b, n) {
+  const m = HIRE_METRIC[b];
+  if (!m || n < 1) return '';
+  const cur = m.v(S, getStats(S));
+  const next = valueIf(S, () => { S.b[b].count += n; }, () => { S.b[b].count -= n; }, (st) => m.v(S, st));
+  const d = next - cur;
+  let out = m.f(d);
+  if (cur > 0 && d > 0) out += ` (+${fmtPct(d / cur)})`;
+  const c = S.b[b].count;
+  const kinship = (BUILDINGS[b].kinship || []).filter((k) => c < k.n && c + n >= k.n);
+  if (kinship.length) out += ` · unlocks ${kinship.map((k) => k.desc.split(':')[0]).join(', ')}`;
+  return out;
+}
+
+function burrowDelta(S, n) {
+  const cur = getStats(S).huddle;
+  const next = valueIf(S, () => { S.burrows += n; }, () => { S.burrows -= n; }, (st) => st.huddle);
+  return `Houses ${NUBS_PER_BURROW * n} Nubs · Huddle +${fmtPct(next - cur)} (all Nub work)`;
+}
+
 function effectNow(S, id) {
   const e = EFFECT[id];
   return e ? e[1](getStats(S)[e[0]]) : null;
@@ -170,6 +213,7 @@ export class UI {
     el.warmText = h('div', { class: 'bar-text' });
     el.heapFill = h('div', { class: 'bar-fill heap' });
     el.heapText = h('div', { class: 'bar-text' });
+    el.flow = h('div', { class: 'hud-flow', title: 'Where landed cinders go (last ~10 s): carried to the Hoard become Cinders, burned ones become Warmth, lost ones overflowed a full heap.' });
     el.chips = h('div', { class: 'chips' });
     el.heat = h('span', { class: 'chip heat', title: 'Heat: more sparks per hit, faster burning; ≥40 enables Thermal Cracks' });
     el.chill = h('span', { class: 'chip chill', title: 'Chill: each stack makes bonks +8% stronger' });
@@ -184,7 +228,8 @@ export class UI {
       h('div', { class: 'hud-mid' },
         el.thawName,
         h('div', { class: 'bar', title: 'Warmth: fills as cinders burn on the heap. When full, the ground Thaws.' }, el.warmFill, el.warmText),
-        h('div', { class: 'bar', title: 'Heap fill. When full, new cinders are lost.' }, el.heapFill, el.heapText)),
+        h('div', { class: 'bar', title: 'Heap fill. When full, new cinders are lost.' }, el.heapFill, el.heapText),
+        el.flow),
       h('div', { class: 'hud-right' }, el.buffs, el.rek),
     );
     this.hudEl = el;
@@ -216,6 +261,7 @@ export class UI {
     if (overflowing) status = ' · FULL, overflowing!';
     else if (!collectorsWorking(S, st)) status = S.haulRest ? ' · collectors resting' : ` · collectors waiting for ${fmtPct(S.foreman)}`;
     setText(el.heapText, `Heap ${fmtPct(fill)}${status}`);
+    setText(el.flow, this.flowText());
     setText(el.nubs, `🐾 ${idleNubs(S)}/${totalNubs(S)}`);
     el.heat.hidden = !(S.b.bellows.built || S.heat > 0.5);
     setText(el.heat, `🔥 ${S.heat.toFixed(0)}`);
@@ -224,12 +270,37 @@ export class UI {
     el.coals.hidden = S.heartcoalsEarned === 0;
     setText(el.coals, `♦ ${S.heartcoals}`);
     el.star.hidden = S.meta.starlightEarned === 0;
-    setText(el.star, `✦ ${fmtInt(S.meta.starlight)}`);
+    setText(el.star, `✦ ${fmt(S.meta.starlight)}`);
     const bt = S.buffs.map((b) => `${BUFFS[b.id].name} ${Math.ceil(b.t)}s`).join('  ');
     setText(el.buffs, bt);
     const can = E.checkRekindle(S).ok;
     el.rek.hidden = !can;
     if (can) setText(el.rek, `✦ Rekindle +${E.rekindleGain(S)}`);
+  }
+
+  // Share of landed cinders that were carried / burned / lost, smoothed over ~10 s from
+  // the sim's piece accounting (read-only), plus Warmth per second.
+  flowText() {
+    const S = this.S;
+    const now = performance.now() / 1000;
+    const a = S.acc;
+    const f = this.flow || (this.flow = { t: now, dep: a.deposited, burn: a.burned, lost: a.lost, share: null });
+    if (a.deposited < f.dep || a.burned < f.burn || a.lost < f.lost) Object.assign(f, { t: now, dep: a.deposited, burn: a.burned, lost: a.lost, share: null }); // Rekindle / import
+    if (now - f.t >= 2) {
+      const d = [a.deposited - f.dep, a.burned - f.burn, a.lost - f.lost];
+      const tot = d[0] + d[1] + d[2];
+      if (tot > 0) {
+        const x = d.map((v) => v / tot);
+        f.share = f.share ? f.share.map((v, i) => v * 0.6 + x[i] * 0.4) : x;
+      }
+      Object.assign(f, { t: now, dep: a.deposited, burn: a.burned, lost: a.lost });
+    }
+    const warm = S.thaw < MAX_THAW ? `+${fmt(S.rate.wps)} Warmth/s` : '';
+    if (!f.share) return warm;
+    const [c, b, l] = f.share;
+    const parts = [`carried ${fmtPct(c)}`, `burned ${fmtPct(b)}`];
+    if (l >= 0.005) parts.push(`lost ${fmtPct(l)}`);
+    return [warm, parts.join(' · ')].filter(Boolean).join('  ·  ');
   }
 
   // -------------------------------------------------------------- tabs
@@ -402,7 +473,8 @@ export class UI {
     card.append(title, info);
     const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : this.buyN);
     card.append(this.buyButton({
-      label: () => `Dig Burrow${n() > 1 ? ` ×${n()}` : ''} (+${NUBS_PER_BURROW * n()} Nubs)`,
+      label: () => `Dig Burrow${n() > 1 ? ` ×${n()}` : ''}`,
+      extra: () => (S.burrows >= MAX_BURROWS ? 'The hillside is full.' : burrowDelta(S, Math.min(n(), MAX_BURROWS - S.burrows))),
       cost: () => `${fmt(E.burrowCostN(S, n()))}`,
       price: () => E.burrowCostN(S, n()),
       maxed: () => S.burrows >= MAX_BURROWS,
@@ -496,6 +568,7 @@ export class UI {
       label: () => `Hire ${def.unit}${n() > 1 ? ` ×${n()}` : ''}`,
       cost: () => `${fmt(E.hireCostN(S, b, n()))} + ${n()} Nub${n() > 1 ? 's' : ''}`,
       price: () => E.hireCostN(S, b, n()),
+      extra: () => hireDelta(S, b, n()),
       check: () => E.checkHire(S, b, n()),
       onBuy: () => E.hire(S, b, n()),
     }));
@@ -581,7 +654,7 @@ export class UI {
       const next = S.thaw < REKINDLE_MIN_THAW
         ? ` Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle (worth +${E.rekindleGain({ thaw: REKINDLE_MIN_THAW })} ✦).`
         : S.thaw < MAX_THAW ? ` Reaching Thaw ${S.thaw + 1} first would give +${E.rekindleGain({ thaw: S.thaw + 1 })} ✦.` : '';
-      setText(info, `Starlight: ${fmtInt(S.meta.starlight)} (earned ${fmtInt(S.meta.starlightEarned)} over ${S.meta.runs} run${S.meta.runs > 1 ? 's' : ''}). Rekindling grants 2×(1²+2²+…+T²) Starlight for the Thaw T you reached.${next}`);
+      setText(info, `Starlight: ${fmt(S.meta.starlight)} (earned ${fmt(S.meta.starlightEarned)} over ${S.meta.runs} run${S.meta.runs > 1 ? 's' : ''}). Rekindling grants 2×(1²+2²+…+T²) Starlight for the Thaw T you reached.${next}`);
     });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '✦ Rekindle'),
       h('p', { class: 'muted' }, 'Start a new winter. You lose cinders, units, Burrows, upgrades, buildings, Thaws and Hearth choices. You keep Starlight, Constellation perks, stats and settings.'),

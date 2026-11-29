@@ -6,29 +6,50 @@ export function setNumberMode(m) {
   mode = m === 'sci' ? 'sci' : 'short';
 }
 
+// Round DOWN to `d` decimals, so a displayed amount is never more than you really have
+// (holding 1,049 shows "1.04K", a cost of 1,050 shows "1.05K").
+function floorTo(v, d) {
+  const p = Math.pow(10, d);
+  return (Math.floor(v * p * (1 + 1e-9)) / p).toFixed(d); // relative epsilon absorbs float noise (0.7 * 3)
+}
+
+function sci(a) {
+  let e = Math.floor(Math.log10(a));
+  let m = a / Math.pow(10, e);
+  if (m >= 10) {
+    m /= 10;
+    e++;
+  }
+  return `${floorTo(m, 2)}e${e}`;
+}
+
+/**
+ * Format a number for display.
+ *  < 10      one decimal (two below 1), trailing ".0" dropped: 0.41, 5.5, 7
+ *  < 1000    whole number: 12, 999
+ *  ≥ 1000    three significant digits, zeros kept so the width is stable:
+ *            1.00K, 1.05K, 12.3K, 999K, 1.00M … (or 1.00e3 in scientific mode)
+ * Everything rounds down. Never returns NaN/Infinity/undefined.
+ */
 export function fmt(n, digits = 3) {
   if (typeof n !== 'number' || Number.isNaN(n)) return '0';
   if (!Number.isFinite(n)) return n > 0 ? '∞' : '-∞';
   const neg = n < 0;
-  let a = Math.abs(n);
+  const a = Math.abs(n);
   let out;
-  if (a < 1000) {
-    out = a < 10 && a % 1 !== 0 ? a.toFixed(a < 1 ? 2 : 1) : String(Math.floor(a));
+  if (a < 10) {
+    out = floorTo(a, a < 1 ? 2 : 1).replace(/\.0+$/, '');
+  } else if (a < 1000) {
+    out = String(Math.floor(a * (1 + 1e-9)));
   } else if (mode === 'sci') {
-    out = a.toExponential(2).replace('+', '');
+    out = sci(a);
   } else {
-    let i = Math.floor(Math.log10(a) / 3);
-    if (i >= SUFFIX.length) {
-      out = a.toExponential(2).replace('+', '');
-    } else {
-      let v = a / Math.pow(1000, i);
-      // avoid "1000K"
-      if (v >= 999.5) {
-        i++;
-        v /= 1000;
-      }
-      if (i >= SUFFIX.length) out = a.toExponential(2).replace('+', '');
-      else out = `${v.toPrecision(digits).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1')}${SUFFIX[i]}`;
+    const i = Math.floor(Math.log10(a) / 3);
+    if (i >= SUFFIX.length) out = sci(a);
+    else {
+      const v = a / Math.pow(1000, i);
+      const intDigits = v >= 100 ? 3 : v >= 10 ? 2 : 1;
+      out = `${floorTo(v, Math.max(0, digits - intDigits))}${SUFFIX[i]}`;
     }
   }
   return neg ? `-${out}` : out;
