@@ -114,8 +114,8 @@ if (loaded && S.savedAt > 0) {
   const elapsed = (Date.now() - S.savedAt) / 1000;
   const r = applyOffline(S, elapsed);
   if (r) {
+    ui.showOffline(r); // opens first so the Thaw toasts it causes wait until it is closed
     flushEvents(true);
-    ui.showOffline(r);
   }
 }
 
@@ -157,8 +157,8 @@ function frame(now) {
     // The tab was hidden or the machine slept.
     if (dt >= OFFLINE_MIN_SEC) {
       const r = applyOffline(S, dt);
-      flushEvents(true);
       if (r && dt > 120) ui.showOffline(r);
+      flushEvents(true);
     } else simulate(dt);
     dt = 0;
     acc = 0;

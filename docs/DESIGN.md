@@ -104,13 +104,28 @@ Diggers, Rollers, Wisps → **Rekindle** (first available at Thaw 3) → the Sun
 * 11 palettes (Thaw 0–10): blue night + aurora → violet dusk → green thaw → warm spring dawn; snow becomes rain becomes petals; grass and flowers appear.
 * Juice: squash-and-stretch hops, spark trails, glow, screen shake on Cracks/Boulders/Thaws, pixel-font damage numbers, hit flashes.
 * Audio: WebAudio synthesised SFX (bonk, crack, boulder, deposit, purchase, thaw chord, sunmote) + ambient wind and gentle generative music. Starts only after first input.
-* DOM side panel UI: Village / Hearth / Stats / Options tabs; HUD over canvas.
+* DOM side panel UI: Village / Hearth / Stars / Stats / Options tabs; HUD over the canvas on desktop, a strip above it on phones.
+
+### 9b. UI conventions (`styles.css` tokens, `src/ui/ui.js`)
+* **Buy rows** always have the same three lines (name + cost · effect · status), so a row never changes height when it becomes affordable. Each row is in exactly one state:
+  * *ready* (gold border and cost): buy it now.
+  * *saving* (muted + thin progress bar): only short of currency; shows `% · ~time` from the smoothed income rate (or `Need N more ♦/✦` for step currencies).
+  * *locked* (🔒 + requirement): waiting on a Thaw or unlock.
+  * *blocked* (salmon): something the player can fix, e.g. no idle Nub. Salmon is used for nothing else.
+  * *maxed* (green MAX / OWNED / FULL badge): nothing left; rows already maxed when the tab is built drop the status line.
+* Colour meaning: gold = buy now, green = done/owned, salmon = action needed, muted = wait. Tokens (`--st-*`, `--fs-*`, `--sp-*`, `--r-*`) live in `:root`.
+* **Numbers** (`src/ui/format.js`): three significant digits with zeros kept above 1000 (`1.00K`, `12.3K`), always rounded down so a shown amount is never more than you have; optional scientific mode.
+* **Effects**: upgrades show `current → next` (for all levels in the buy mode); hires show what they add as a stat (`+dmg/s`, `+carried per trip`, …) and any Kinship they reach; Burrows show the Huddle gain. Previews never estimate income.
+* **HUD**: cinders + income, Thaw progress with ETA, heap fill, Warmth/s and the carried / burned / lost split of landed cinders; chips explain themselves on hover or tap. The Village tab opens with a *Next goal* line.
+* **Buy modes** ×1 / ×10 / ×100 / Max apply to hires, Burrows and upgrades (bulk upgrades cost exactly the sum of single levels).
+* **Accessibility**: 44 px targets on touch/narrow screens; buy rows use `aria-disabled` so they stay focusable and announce why they can't be bought; tabs support ←/→/Home/End; dialogs trap focus and restore it; `prefers-reduced-motion` disables UI animation and new games start without screen shake. Keys: Space poke, S catch a Sunmote, 1–5 tabs.
+* **Saving feedback**: a brief "Saved" tick after each save, "Last saved …" in Options, a warning if storage refuses the save; Export can download a `.txt`, Import can read one.
 
 ## 10. Technical design
 * Zero runtime dependencies. Vanilla ES modules. `npm start` serves; `npm test` runs `node:test`.
 * `src/sim/**` is pure and DOM-free: fixed timestep (1/60 s), seeded RNG in state, deterministic. Same code drives the game and the headless balance bot.
 * Rendering and audio consume a transient `events` queue from the sim; they never mutate sim state.
-* Save: versioned JSON in `localStorage`, autosave every 10 s + on hide/unload; export/import (base64); corrupted saves are backed up and do not crash.
+* Save: versioned JSON in `localStorage`, autosave every 10 s + on hide/unload; export/import (base64, as text or a `.txt` file); corrupted saves are backed up and do not crash; failed writes are reported to the player.
 * Offline: smoothed cinders/s and warmth/s rates are saved; on return (≥ 30 s away) the player gets `rate × min(elapsed, 12h) × efficiency`; at most one Thaw is granted offline.
 
 ## 11. Acceptance criteria

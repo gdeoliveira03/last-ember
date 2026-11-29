@@ -454,10 +454,19 @@ export class UI {
       this.update();
     } }, h('span', { class: 'b-top' }, name, costEl, badge), ex, why, prog);
     let state = '';
+    // Rows that are already maxed when the tab is built drop their status line (they stay maxed
+    // until a Thaw, which rebuilds the tab). Rows that become maxed later keep their height, so
+    // nothing moves under the cursor while you are clicking.
+    let compact = !!maxed && maxed();
+    if (compact) btn.classList.add('compact');
     this.updaters.push(() => {
       setText(name, typeof label === 'function' ? label() : label);
       const r = check();
       const isMax = !r.ok && !!maxed && maxed();
+      if (compact && !isMax) {
+        compact = false; // e.g. Hearth respec
+        btn.classList.remove('compact');
+      }
       const next = buyState(r, isMax);
       if (next !== state) {
         if (state) btn.classList.remove(state);
@@ -467,7 +476,10 @@ export class UI {
       btn.setAttribute('aria-disabled', r.ok ? 'false' : 'true');
       costEl.hidden = isMax;
       badge.hidden = !isMax;
-      if (isMax) setText(badge, maxedLabel);
+      if (isMax) {
+        setText(badge, maxedLabel);
+        badge.title = /next Thaw/.test(r.reason) ? 'Cap rises at the next Thaw' : '';
+      }
       else {
         const c = cost();
         setText(costEl, c == null ? '' : c);
@@ -989,11 +1001,13 @@ export class UI {
   }
 
   // -------------------------------------------------------------- modals, toasts, hints
-  modal(title, body, buttons) {
+  modal(title, body, buttons, { onClose } = {}) {
     const back = h('div', { class: 'modal-back' });
     const opener = document.activeElement;
     const close = () => {
+      if (!back.isConnected) return;
       back.remove();
+      if (onClose) onClose();
       // Return focus to whatever opened the dialog (if it still exists).
       if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
     };
@@ -1038,6 +1052,10 @@ export class UI {
   }
 
   toast(msg, kind = '') {
+    if (this.heldToasts) {
+      this.heldToasts.push([msg, kind]);
+      return;
+    }
     const t = h('div', { class: `toast ${kind}` }, msg);
     this.toasts.append(t);
     while (this.toasts.childNodes.length > 4) this.toasts.firstChild.remove();
@@ -1049,8 +1067,19 @@ export class UI {
     if (!r) return;
     const items = [h('p', {}, `You were away for ${fmtTime(r.elapsed)}${r.elapsed > r.sec ? ` (credited ${fmtTime(r.sec)}, the maximum)` : ''}.`)];
     items.push(h('p', {}, `Your Nubs kept working at ${Math.round(r.eff * 100)}% efficiency: +${fmt(r.gain)} cinders.`));
-    if (r.warmGain > 0) items.push(h('p', {}, `The ground warmed by ${fmt(r.warmGain)}.${r.thawed ? ' It thawed!' : ''}`));
-    this.modal('Welcome back', h('div', {}, ...items), [{ label: 'Continue', primary: true }]);
+    if (r.eff < 1 && !this.S.hearth.secondwind) items.push(h('p', { class: 'muted' }, 'The Second Wind Hearth upgrade raises this to 100%.'));
+    if (r.warmGain > 0) items.push(h('p', {}, `The ground warmed by ${fmt(r.warmGain)}.`));
+    if (r.thawed) items.push(h('p', { class: 'big' }, `It thawed! Thaw ${this.S.thaw}: ${THAW_NAMES[this.S.thaw]}. Cinders are worth ×3 and you earned a Heartcoal.`));
+    // Toasts raised by the offline catch-up (Thaw, unlocks…) wait until the dialog closes,
+    // instead of appearing behind it.
+    if (!this.heldToasts) this.heldToasts = [];
+    this.modal('Welcome back', h('div', { class: 'ending' }, ...items), [{ label: 'Continue', primary: true }], {
+      onClose: () => {
+        const q = this.heldToasts || [];
+        this.heldToasts = null;
+        q.forEach(([m, k], i) => setTimeout(() => this.toast(m, k), 250 + i * 350));
+      },
+    });
   }
 
   showEnding() {

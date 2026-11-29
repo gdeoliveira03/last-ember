@@ -94,7 +94,7 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | U5 | PASS | No AudioContext before first gesture; "running" after; settings persist via save. |
 | U6 | PASS | 11 distinct palettes (test) and verified visually: frozen night → spring dawn. |
 | U7 | PASS | 10 contextual hints, dismissible, toggle in Options. |
-| U8 | PASS | Space pokes (wall-clock throttled), 1–5 switch tabs, all controls are buttons. |
+| U8 | PASS | Space pokes (wall-clock throttled), S catches a Sunmote, 1–5 switch tabs, ←/→ inside the tab bar; all controls are focusable buttons (unaffordable rows use aria-disabled), dialogs trap and restore focus. |
 | C1 | PASS | No dependencies in package.json. |
 | C2 | PASS | Grep test: no DOM / Date.now / Math.random in `src/sim`. |
 
