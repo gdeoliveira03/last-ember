@@ -26,6 +26,17 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+// Restartable one-shot CSS animation (purchase flash / refusal shake).
+function flashOnce(el, cls) {
+  el.classList.remove('bought', 'nope');
+  void el.offsetWidth;
+  el.classList.add(cls);
+  clearTimeout(el._flashT);
+  el._flashT = setTimeout(() => el.classList.remove(cls), 450);
+}
+
+const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
 function setText(el, txt) {
   if (el._t !== txt) {
     el._t = txt;
@@ -166,10 +177,12 @@ const HINTS = [
   { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
   { id: 'overflow', text: 'The heap is full: new cinders smoulder away. Hire collectors or dig a Deeper Pit.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
   { id: 'thaw1', text: 'Thaw! New cinders are worth ×3, and you earned a Heartcoal. Spend it in the Hearth tab.', when: (S) => S.thaw >= 1, done: (S, t) => Object.keys(S.hearth).length > 0 || t > 20 },
-  { id: 'sunmote', text: 'A golden Sunmote! Click it before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
+  { id: 'sunmote', text: 'A golden Sunmote! Click it (or press S) before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
   { id: 'rekindle', text: 'The stars are watching. Rekindle in the Stars tab: start over, keeping permanent Starlight upgrades and automation.', when: (S) => S.meta.bestThaw >= REKINDLE_MIN_THAW, done: (S, t) => S.meta.runs > 1 || t > 25 },
   { id: 'foreman', text: "Foreman's Whistle: set a heap % in the Hoard card. Collectors wait until the heap is that full, so more burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
 ];
+
+let modalSeq = 0;
 
 // ------------------------------------------------------------------ UI
 export class UI {
@@ -196,8 +209,8 @@ export class UI {
     this.hintEl = document.getElementById('hint');
     this.modalRoot = document.getElementById('modal-root');
     this.buildHud();
-    this.tabsEl = h('nav', { class: 'tabs', role: 'tablist' });
-    this.body = h('div', { class: 'tab-body' });
+    this.tabsEl = h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Panels', onkeydown: (e) => this.tabKey(e) });
+    this.body = h('div', { class: 'tab-body', role: 'tabpanel', id: 'tab-body', tabindex: '0' });
     this.panel.append(this.tabsEl, this.body);
     setNumberMode(this.S.settings.numbers);
     this.update(true);
@@ -327,6 +340,21 @@ export class UI {
     return parts.join('|');
   }
 
+  // Roving-tabindex tab list: ←/→ move between tabs, Home/End jump to the ends.
+  tabKey(e) {
+    const tabs = this.visibleTabs().map(([id]) => id);
+    const i = tabs.indexOf(this.tab);
+    let j = null;
+    if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = tabs.length - 1;
+    if (j == null) return;
+    e.preventDefault();
+    this.setTab(tabs[j]);
+    this.tabsEl.querySelector(`[data-tab="${tabs[j]}"]`)?.focus();
+  }
+
   setTab(t) {
     this.tab = t;
     this.S.hints[`seen_${t}`] = true;
@@ -343,11 +371,13 @@ export class UI {
       ...this.visibleTabs().map(([id, label]) =>
         h('button', {
           class: `tab${this.tab === id ? ' active' : ''}${(id === 'hearth' || id === 'stars') && !S.hints[`seen_${id}`] && this.tab !== id ? ' fresh' : ''}`,
-          role: 'tab', 'aria-selected': this.tab === id ? 'true' : 'false', onclick: () => this.setTab(id),
+          role: 'tab', id: `tab-${id}`, 'aria-selected': this.tab === id ? 'true' : 'false', 'aria-controls': 'tab-body',
+          tabindex: this.tab === id ? '0' : '-1', 'data-tab': id, onclick: () => this.setTab(id),
         }, label)),
     );
     if (!this.visibleTabs().some(([id]) => id === this.tab)) this.tab = 'village';
     const body = this[`tab_${this.tab}`]();
+    this.body.setAttribute('aria-labelledby', `tab-${this.tab}`);
     this.body.replaceChildren(body);
   }
 
@@ -386,8 +416,11 @@ export class UI {
     const why = h('span', { class: 'b-why' });
     const ex = h('span', { class: 'b-extra' });
     const prog = h('span', { class: 'b-prog', 'aria-hidden': 'true' });
-    const btn = h('button', { class: 'buy', onclick: () => {
+    // aria-disabled (not disabled) keeps the row focusable so keyboard and screen-reader users
+    // can reach it and hear why it can't be bought; the economy rejects the purchase anyway.
+    const btn = h('button', { class: 'buy', type: 'button', onclick: () => {
       const r = onBuy();
+      flashOnce(btn, r && !r.ok ? 'nope' : 'bought');
       if (r && !r.ok) this.o.audio.error();
       this.update();
     } }, h('span', { class: 'b-top' }, name, costEl, badge), ex, why, prog);
@@ -402,7 +435,7 @@ export class UI {
         btn.classList.add(next);
         state = next;
       }
-      btn.disabled = !r.ok;
+      btn.setAttribute('aria-disabled', r.ok ? 'false' : 'true');
       costEl.hidden = isMax;
       badge.hidden = !isMax;
       if (isMax) setText(badge, maxedLabel);
@@ -846,7 +879,7 @@ export class UI {
         h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'About'),
       h('p', { class: 'muted' }, 'Last Ember: a small, finishable incremental game. Strike the Ember, carry its cinders, let the rest warm the frozen ground, and bring back the sun.'),
-      h('p', { class: 'muted' }, 'Keys: Space = poke · 1–5 = tabs.')));
+      h('p', { class: 'muted' }, 'Keys: Space = poke · S = catch a Sunmote · 1–5 = tabs (←/→ inside the tab bar).')));
     return wrap;
   }
 
@@ -894,9 +927,15 @@ export class UI {
   // -------------------------------------------------------------- modals, toasts, hints
   modal(title, body, buttons) {
     const back = h('div', { class: 'modal-back' });
-    const close = () => back.remove();
-    const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-      h('h2', {}, title), body,
+    const opener = document.activeElement;
+    const close = () => {
+      back.remove();
+      // Return focus to whatever opened the dialog (if it still exists).
+      if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+    };
+    const titleId = `modal-title-${++modalSeq}`;
+    const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+      h('h2', { id: titleId }, title), body,
       h('div', { class: 'modal-buttons' }, ...buttons.map((b) => h('button', {
         class: `btn${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}`,
         onclick: () => {
@@ -909,7 +948,24 @@ export class UI {
       if (e.target === back) close();
     });
     back.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      // Keep Tab / Shift+Tab inside the dialog.
+      const f = [...box.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled);
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     });
     this.modalRoot.append(back);
     const first = box.querySelector('input, textarea, .btn.primary, .btn');
@@ -1006,7 +1062,7 @@ export class UI {
     if (this.tab !== 'village') this.setTab('village');
     const el = document.getElementById(`card-${b}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      el.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
       el.classList.remove('flash');
       void el.offsetWidth;
       el.classList.add('flash');

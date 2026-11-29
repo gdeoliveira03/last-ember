@@ -102,11 +102,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--ember2); border-bottom-color: var(--ember); }
 .tab.fresh::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--ember); box-shadow: 0 0 6px var(--ember); vertical-align: middle; animation: pulse 0.8s infinite alternate; }
-.tab:focus-visible, .buy:focus-visible, .btn:focus-visible, .chipbtn:focus-visible { outline: 2px solid var(--ember2); outline-offset: 1px; }
+/* One focus ring for every control. */
+:where(button, input, select, textarea, a, [tabindex]):focus-visible { outline: 2px solid var(--ember2); outline-offset: 2px; }
+.tab:focus-visible { outline-offset: -3px; }
 .tab-body { flex: 1; overflow-y: auto; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 10px; margin-bottom: var(--sp-5); }
-.card.locked { opacity: 0.6; border-style: dashed; }
+.card.locked { border-style: dashed; background: transparent; }
+.card.locked .card-title { color: var(--muted); }
 .card.new { border-color: rgba(255, 154, 58, 0.4); }
 .card.sunspire { border-color: #ffd36a; background: linear-gradient(180deg, #2a2218, var(--card)); }
 .card.flash { animation: cardflash 0.9s; }
@@ -123,10 +126,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
    changes height when it becomes affordable or unaffordable. State classes: ready, saving,
    blocked, locked, maxed. */
 .buy { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: stretch; width: 100%; text-align: left; background: var(--card2); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-3) 9px var(--sp-2); margin-top: var(--sp-3); cursor: pointer; transition: background 0.12s, border-color 0.12s; }
-.buy:disabled { cursor: default; }
+.buy[aria-disabled='true'] { cursor: default; }
 .buy.ready { background: var(--st-ready-bg); border-color: var(--st-ready-line); }
 .buy.ready:hover { background: #3a2c3a; border-color: var(--ember2); }
 .buy.ready:active { transform: translateY(1px); }
+.buy.bought { animation: bought 0.4s ease-out; }
+.buy.nope { animation: nope 0.3s; }
+@keyframes bought { 0% { box-shadow: 0 0 0 0 rgba(255, 207, 106, 0.9), inset 0 0 0 40px rgba(255, 207, 106, 0.18); } 100% { box-shadow: 0 0 0 6px rgba(255, 207, 106, 0), inset 0 0 0 40px rgba(255, 207, 106, 0); } }
+@keyframes nope { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
 .buy.maxed { background: var(--card); border-color: rgba(143, 220, 138, 0.28); }
 .b-top { display: flex; justify-content: space-between; gap: var(--sp-4); font-weight: 700; font-size: var(--fs-md); }
 .b-cost { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -138,7 +145,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .b-why { display: block; min-height: 1.4em; font-size: var(--fs-xs); line-height: 1.4; margin-top: var(--sp-1); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .b-why.blocked { color: var(--st-blocked); }
 .b-prog { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--st-progress); transition: width 0.25s linear; pointer-events: none; }
-.locked-perk { opacity: 0.5; cursor: default; }
+.locked-perk { cursor: default; background: transparent; border-style: dashed; }
+.locked-perk .b-name { color: var(--muted); }
 .tag-new { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em; color: #1a0e06; background: var(--ember); border-radius: var(--r-pill); padding: 0 var(--sp-3); line-height: 16px; }
 
 .goal { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-4); align-items: baseline; margin: 0 var(--sp-1) var(--sp-5); padding: var(--sp-3) var(--sp-5); background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--ember); border-radius: var(--r-md); font-size: var(--fs-sm); }
@@ -225,4 +233,10 @@ input[type='text'] { width: 100%; background: #0f0c16; border: 1px solid var(--l
   .toggle input { width: 20px; height: 20px; }
   #hint .x { width: 44px; height: 44px; right: 2px; padding: 0; }
   .buy { min-height: 44px; }
+}
+
+/* Respect the OS "reduce motion" setting: no pulses, shakes, slides or smooth scrolling.
+   (Screen shake in the canvas also defaults to off for new saves, see main.js.) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

@@ -36,6 +36,8 @@ function readSave() {
 const loaded = readSave();
 const S = loaded || createState((Date.now() % 2147483647) | 0);
 if (!S.stats.startedAt) S.stats.startedAt = Date.now();
+// New games honour the OS "reduce motion" setting (existing saves keep their choice).
+if (!loaded && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) S.settings.shake = false;
 
 const canvas = document.getElementById('game');
 const renderer = new Renderer(canvas);
@@ -263,6 +265,10 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     const a = -0.3 - Math.random() * 1.1;
     playerPoke(EMBER_X + Math.cos(a) * EMBER_R, EMBER_Y + Math.sin(a) * EMBER_R);
+  } else if (e.code === 'KeyS' && S.sunmote.active) {
+    // Keyboard way to catch a Sunmote (otherwise mouse/touch only).
+    clickSunmote(S);
+    flushEvents();
   } else if (/^Digit[1-5]$/.test(e.code)) {
     const tabs = ui.visibleTabs();
     const i = Number(e.code.slice(5)) - 1;
