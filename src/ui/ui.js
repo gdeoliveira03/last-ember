@@ -1042,7 +1042,7 @@ export class UI {
       if (splits._n === n) return;
       splits._n = n;
       splits.replaceChildren(...S.stats.thawTimes.map((t, i) => h('li', {}, `Thaw ${i + 1} · ${THAW_NAMES[i + 1]}: ${fmtClock(t)}`)),
-        S.ended ? h('li', { class: 'gold' }, `Sunspire: ${fmtClock(S.ended.playTime)}`) : null);
+        ...(S.ended ? [h('li', { class: 'gold' }, `Sunspire: ${fmtClock(S.ended.playTime)}`)] : []));
     });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Split times (first reach)'), splits));
     return wrap;
