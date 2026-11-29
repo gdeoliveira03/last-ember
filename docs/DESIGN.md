@@ -26,7 +26,7 @@ Documented player complaints about the reference and our response:
 | Mid-game wall, long waits | Balance bot asserts no purchase gap > 25 min and thaw gaps grow smoothly |
 | Not truly idle, little offline reward | Offline progress at 50% (100% with a Hearth upgrade), capped at 12 h |
 | Opaque mechanics | Every button shows exact current → next values; contextual hints; heap/warmth bars with ETAs |
-| Unclear collector/producer balance | Live Heap % bar, overflow warning, and the **Foreman's Whistle** (haulers only work above a heap % you choose) |
+| Unclear collector/producer balance | Live Heap % bar, carried / burned / spilled split, and the **Foreman's Whistle** (a slider that sends part of every delivery to the fire as Warmth) |
 
 ## 2. Pillars
 1. **Everything is physical.** Sparks fly, land, stack, burn and get carried. Income is literally what you can see walking into the Hoard.
@@ -44,11 +44,11 @@ into the sky.
 ```
  strike Ember ─► sparks (in flight) ─► land on Heap ─┬─► carried to Hoard ─► CINDERS (spend)
      ▲                                               ├─► burn on heap ────► WARMTH ─► THAW
-     │                                               └─► overflow (heap full) ─► lost
+     │                                               └─► spill (heap full) ─► lost, 10% as Warmth
      └──────────── buy units & upgrades with Cinders ◄─────────────┘
 ```
 * **Damage → pieces.** Each point of damage spawns 1 piece × yield (Heat, Frenzy).
-* **Heap.** 66 columns shaped as a mound (column capacity follows a profile peaking a third of the way from the Ember). Landing cinders spill sideways and roll down the slope to free space; they are **lost** (shown as smoke) only when the whole heap is full.
+* **Heap.** 66 columns shaped as a mound (column capacity follows a profile peaking a third of the way from the Ember). Landing cinders spill sideways and roll down the slope to free space; they **spill** (shown as smoke) only when the whole heap is full. Spilled cinders are lost as money but give 10% of their Warmth (30% with the Ashfall Hearth item), so production always counts toward the next Thaw.
 * **Burning.** Every heap column loses `burnRate × (1 + heat/100)` of its pieces per second; burned pieces add Warmth.
 * **Deposit.** Pieces reaching the Hoard become `pieces × valuePerPiece` Cinders. `valuePerPiece = 3^thaw × Polish`.
 
@@ -96,7 +96,9 @@ Diggers, Rollers, Wisps → **Rekindle** (first available at Thaw 3) → the Sun
   fly by faster and more automatically.
 
 ## 8. Active play
-* **Poke** the Ember (click / hold / Space). Damage scales with upgrades + 3% of unit DPS.
+* **Poke** the Ember (click / hold / Space). Damage scales with upgrades + 3% of unit DPS. Each of your own pokes also adds 0.5 Heat (the Poking Pal's don't), so fast clicking heats the Ember: more cinders per hit and a faster-burning heap.
+* **Foreman's Whistle** (a Haul Lodge upgrade): a slider, 0–75%, for the share of every delivery sent to the fire as Warmth instead of the bank. It is the direct money-vs-Thaw lever; at Spring everything is banked.
+* **Thaw gifts**: Thaws that open no building open something else: Twin Tunnels for Diggers (Thaw 5), Packed Boulders for Rollers (7), Swarm Song for Wisps (8) and the Spring Fever Hearth item (9).
 * **Sunmotes**: a golden mote appears every ~2.5–4.5 min for 12 s; clicking grants Frenzy (×4 sparks), Rush (×2.5 collector speed), Windfall (instant cinders) or Blaze (max Heat + warmth).
 
 ## 9. Presentation

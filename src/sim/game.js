@@ -33,7 +33,7 @@ function autoPoke(S, x, y) {
   const last = S.lastPoke;
   const n = S._pokesThisTick;
   S.lastPoke = -1;
-  poke(S, x, y);
+  poke(S, x, y, false); // the Pal's pokes don't stoke Heat
   S.stats.pokes--; // only count the player's own pokes
   S.lastPoke = last;
   S._pokesThisTick = n;

@@ -16,7 +16,7 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | F8 | Offline progress: ≥ 30 s away grants `min(elapsed, 12h) × rate × efficiency` cinders, never negative/NaN, at most one Thaw; a summary is shown. Clock going backwards grants nothing. | T, M |
 | F9 | Hearth upgrades: buy requires Heartcoals; respec refunds all Heartcoals exactly. | T |
 | F10 | Sunmotes spawn on schedule, can be clicked within their lifetime, apply a buff, and buffs expire. | T, M |
-| F11 | Foreman's Whistle: when set to X%, idle collectors start no new trip while heap fill < X%. Rest toggle stops new trips. | T |
+| F11 | Foreman's Whistle: with stoke X (0–75%), X of every delivery becomes Warmth and the rest is banked; needs the upgrade; nothing is stoked at Spring. Spills give 10% Warmth (30% with Ashfall); player pokes add Heat, the Poking Pal's do not. | T |
 | F12 | Rekindle (from Thaw 3): grants 2·Σk² Starlight for the Thaw reached; resets the run; keeps Starlight, perks, stats, settings, hints. | T, M |
 | F13 | Constellation perks persist across Rekindles; automation perks (Poking Pal, Burrow Planner, Hiring Horn, Tinker Guild, Sunmote Snare, Hearth Keeper) act without player input and honour their toggles. | T, M |
 
@@ -74,10 +74,10 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | F8 | PASS | Test (cap, backwards clock, NaN, single thaw); browser: 2 h away → +3.6B at 50% with summary modal. |
 | F9 | PASS | Buy/respec refund exact; browser purchase. |
 | F10 | PASS | Spawn, click, buff, expiry. |
-| F11 | PASS | Foreman threshold and Rest keep collectors idle; work resumes. |
+| F11 | PASS | `sim.test.js` F11 (stoke split, clamp, Spring), spill Warmth and poke Heat, Thaw gifts. |
 | F12 | PASS | 2·Σk² Starlight; resets run; keeps meta/stats/settings/hints; browser confirm modal. |
 | F13 | PASS | Automation tests incl. toggles; Hearth Keeper; browser Poking Pal. |
-| B1 | PASS | 8h31m / 8h33m / 8h43m (seeds 1–3), 4 runs each. |
+| B1 | PASS |  6h44m–6h52m (3 seeds, after the spill / stoke / Thaw-gift re-tune). |
 | B2 | PASS | First buy 13–16 s; 5 buys in 3 min; first Thaw ≈ 12 min. |
 | B3 | PASS | Max gap 7.3–9.1 min. |
 | B4 | PASS | All 8 unit types hired; each ≥ 14% of its category at some point. |

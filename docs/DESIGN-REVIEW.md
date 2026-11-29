@@ -23,6 +23,14 @@ needs your approval (and a re-tune with `tools/tune.js`).
 - Village roster (2.1), overflow reframed as normal (1.1, UI part), Rekindle in plain numbers
   (1.5), Hearth items tagged by Nub, hire previews show "<1%", bigger floating numbers.
 
+## Balance changes made (with approval)
+
+- Spills give 10% Warmth (Ashfall 30%; it was 100%, far too strong once spills count) (1.1).
+- Foreman's Whistle reworked into a stoke slider (share of deliveries burned for Warmth);
+  "Rest all collectors" removed (1.1).
+- Thaw gifts at 5, 7, 8, 9: third upgrades for Diggers, Rollers, Wisps; Spring Fever (1.2, 1.3).
+- Player pokes add Heat (1.4). THAW_TABLE re-tuned with the bot using the stoke lever.
+
 ## 1. Core loop and economy
 
 ### 1.1 Overflow is the normal state, but the game presents it as failure (high)

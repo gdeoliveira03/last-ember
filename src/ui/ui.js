@@ -1,12 +1,12 @@
 // DOM user interface. Builds each tab once per "structure signature" and updates the
 // dynamic bits (text, disabled state) at ~8 Hz.
 import {
-  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT,
+  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX,
   BUFFS, NUBS_PER_BURROW, MAX_BURROWS, thawThreshold, UNIT_TYPES,
 } from '../config.js';
 import * as E from '../sim/economy.js';
 import { computeStats, getStats, idleNubs, totalNubs, kin } from '../sim/stats.js';
-import { heapFill, collectorsWorking } from '../sim/world.js';
+import { heapFill } from '../sim/world.js';
 import { fmt, fmtInt, fmtPct, fmtTime, fmtClock, setNumberMode } from './format.js';
 import { unitIcon } from '../render/sprites.js';
 
@@ -81,6 +81,9 @@ const EFFECT = {
   downhill: ['boulderSpeed', fmt, 'speed'],
   bright: ['wispCap', fmt, 'per catch'],
   fresh: ['wispFresh', x1, 'value'],
+  twin: ['digRate', fmt, 'dug per second'],
+  packing: ['boulderDmg', fmt, 'damage per boulder'],
+  swarm: ['wispRate', (v) => v.toFixed(2), 'catches/s per Wisp'],
 };
 
 const UNIT_LINE = {
@@ -171,7 +174,7 @@ function effectNow(S, id) {
 // ------------------------------------------------------------------ spoiler guard
 // Nothing names a mechanic before the player has met it: future Nubs and buildings, Sunmotes,
 // Heartcoals and the Hearth, Rekindle and Starlight. Text that mentions one is masked as "???".
-const SPOIL_EXTRA = { sling: ['snowball', 'snowballs', 'Chill', 'chilled'], bellows: ['Heat'], kite: ['kite'], boulder: ['Boulder', 'Boulders'] };
+const SPOIL_EXTRA = { sling: ['snowball', 'snowballs', 'Chill', 'chilled'], kite: ['kite'], boulder: ['Boulder', 'Boulders'] };
 let spoilKey = null;
 let spoilRe = null;
 function hiddenWords(S) {
@@ -241,7 +244,7 @@ const HINTS = [
   { id: 'thaw1', text: 'Thaw! New cinders are worth ×3, and you earned a Heartcoal. Spend it in the Hearth tab.', when: (S) => S.thaw >= 1, done: (S, t) => Object.keys(S.hearth).length > 0 || t > 20 },
   { id: 'sunmote', text: 'A golden Sunmote! Click it (or press S) before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
   { id: 'rekindle', text: 'The stars are watching. Rekindle in the Stars tab: start over, keeping permanent Starlight upgrades and automation.', when: (S) => S.meta.bestThaw >= REKINDLE_MIN_THAW, done: (S, t) => S.meta.runs > 1 || t > 25 },
-  { id: 'foreman', text: "Foreman’s Whistle: set a heap % under Hoard upgrades. Collectors wait until the heap is that full, so more of it burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
+  { id: 'foreman', text: "Foreman’s Whistle: under Gatherers, slide how much of each delivery goes to the fire. More fire means faster Thaws but less money.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
 ];
 
 let modalSeq = 0;
@@ -327,10 +330,13 @@ export class UI {
     el.flow = h('div', { class: 'hud-flow', title: 'Where landed cinders go (last ~10 s): carried to the Hoard become Cinders, burned ones become Warmth, spilled ones fell off a full heap.' });
     el.chips = h('div', { class: 'chips' });
     // Chips are buttons: hover shows the title, a tap/click shows it as a toast (touch has no hover).
-    const chip = (cls, title) => h('button', { type: 'button', class: `chip ${cls}`, title, onclick: () => this.toast(title) });
-    el.heat = chip('heat', 'Heat: more sparks per hit and faster burning. At 40+ snowballs cause Thermal Cracks.');
-    el.chill = chip('chill', 'Chill: each stack makes bonks +8% stronger.');
-    el.nubs = chip('nubs', 'Nubs: idle / total. Each unit needs an idle Nub; Burrows house 2.');
+    const chip = (cls, title) => {
+      const b = h('button', { type: 'button', class: `chip ${cls}`, title, 'aria-label': title, onclick: () => this.chipPop(b, title) });
+      return b;
+    };
+    el.heat = chip('heat', 'Heat: your pokes and Puffers heat the Ember. Hotter means more cinders per hit and a faster-burning heap.');
+    el.chill = chip('chill', 'Chill: snowballs chill the Ember; each point makes Bonkers hit 8% harder.');
+    el.nubs = chip('nubs', 'Nubs: idle / total. Every hire needs an idle Nub; each Burrow houses 2.');
     el.coals = chip('coal', 'Heartcoals: +1 per Thaw. Spend them in the Hearth tab.');
     el.star = chip('star', 'Starlight: earned by Rekindling. Spend it in the Stars tab.');
     el.buffs = h('div', { class: 'buffs' });
@@ -373,7 +379,6 @@ export class UI {
     el.heapFill.classList.toggle('over', overflowing);
     let status = '';
     if (overflowing) status = ' · burning fastest';
-    else if (!collectorsWorking(S, st)) status = S.haulRest ? ' · collectors resting' : ` · collectors waiting for ${fmtPct(S.foreman)}`;
     setText(el.heapText, overflowing ? `Heap full${status}` : `Heap ${fmtPct(fill)}${status}`);
     setText(el.flow, this.flowText());
     setText(el.nubs, `🐾 ${idleNubs(S)}/${totalNubs(S)}`);
@@ -702,6 +707,7 @@ export class UI {
       wrap.append(
         h('div', { class: 'rsec-head' }, h('span', { class: 'rsec-title' }, role.title, h('span', { class: 'rsec-blurb' }, role.blurb)), read),
         h('div', { class: 'rgroup' }, ...members.map((b) => this.rosterRow(b, kindOf[b]))));
+      if (role.id === 'gather' && S.b.haul.up.foreman) wrap.append(this.stokeControl());
     }
     const hread = h('span', { class: 'rsec-read' });
     this.updaters.push(() => setText(hread, `heap ${fmt(this.st.heapCap)} · value ×${fmt(this.st.valuePerPiece)}`));
@@ -737,6 +743,25 @@ export class UI {
     bar.append(h('div', { class: 'nb-text' }, info, sub), dig);
     if (S.meta.perks.autoburrow) bar.append(this.toggle('Auto', () => E.autoOn(S, 'burrow'), (v) => E.setAuto(S, 'burrow', null, v), 'Auto-dig Burrows'));
     return bar;
+  }
+
+  // Foreman's Whistle: how much of every delivery goes to the fire (Warmth) instead of the bank.
+  stokeControl() {
+    const S = this.S;
+    const lab = h('span', { class: 'stoke-lab' });
+    const range = h('input', { type: 'range', min: '0', max: String(Math.round(STOKE_MAX * 100)), step: '5', 'aria-label': 'Share of deliveries sent to the fire' });
+    range.addEventListener('input', () => {
+      E.setStoke(S, Number(range.value) / 100);
+      this.update();
+    });
+    this.updaters.push(() => {
+      if (document.activeElement !== range) range.value = String(Math.round(S.stoke * 100));
+      const pct = fmtPct(S.stoke);
+      setText(lab, S.thaw >= MAX_THAW ? 'Foreman: it is spring, so everything goes to the bank.'
+        : S.stoke > 0 ? `Foreman: ${pct} of every delivery goes to the fire as Warmth, ${fmtPct(1 - S.stoke)} to the bank.`
+          : 'Foreman: everything goes to the bank. Slide to send some to the fire for faster Thaws.');
+    });
+    return h('div', { class: 'stoke' }, h('span', { class: 'stoke-ico', 'aria-hidden': 'true' }, '🔥'), h('div', { class: 'stoke-main' }, lab, range));
   }
 
   rosterRow(b, kind) {
@@ -830,20 +855,6 @@ export class UI {
     const body = h('div', { class: 'rr-body', id: 'rb-hoard' }, h('p', { class: 'muted' }, BUILDINGS.hoard.desc));
     for (const u of BUILDINGS.hoard.upgrades) body.append(this.upgradeRow('hoard', u));
     const ctl = h('div', { class: 'controls' });
-    ctl.append(this.toggle('Rest all collectors', () => S.haulRest, (v) => E.setRest(S, v), 'Collectors finish their trip, then wait. Everything left on the heap burns into Warmth.'));
-    if (S.b.haul.up.foreman) {
-      const lab = h('span', { class: 'muted' });
-      const range = h('input', { type: 'range', min: '0', max: '95', step: '5', 'aria-label': 'Foreman heap threshold' });
-      range.addEventListener('input', () => {
-        E.setForeman(S, Number(range.value) / 100);
-        this.update();
-      });
-      this.updaters.push(() => {
-        if (document.activeElement !== range) range.value = String(Math.round(S.foreman * 100));
-        setText(lab, S.foreman > 0 ? `Foreman: collectors work only while heap ≥ ${fmtPct(S.foreman)}` : 'Foreman: off (collectors always work)');
-      });
-      ctl.append(h('div', { class: 'foreman' }, lab, range));
-    }
     if (S.meta.perks.autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
     body.append(ctl);
     return body;
@@ -873,6 +884,8 @@ export class UI {
       if (t && t > S.thaw) goals.push([t, 'something new']);
     }
     if (S.meta.bestThaw < REKINDLE_MIN_THAW && S.thaw < REKINDLE_MIN_THAW) goals.push([REKINDLE_MIN_THAW, 'something new']);
+    for (const b of BUILDING_ORDER) for (const u of BUILDINGS[b].upgrades) if (u.req > S.thaw) goals.push([u.req, 'something new']);
+    for (const hd of HEARTH) if (hd.req > S.thaw) goals.push([hd.req, 'something new']);
     goals.push([MAX_THAW, 'the Sunspire']);
     goals.sort((a, b) => a[0] - b[0]);
     const [t] = goals[0] || [];
@@ -994,7 +1007,7 @@ export class UI {
     // Items that help a Nub you have come first, then ones for Nubs you haven't hired yet, then
     // ones you haven't discovered. Each says which Nub it is for.
     const rank = (def) => {
-      if (spoils(S, def.desc)) return 2;
+      if (spoils(S, def.desc) || (def.req && S.thaw < def.req)) return 2;
       const b = HEARTH_FOR[def.id];
       return b && !S.b[b].count ? 1 : 0;
     };
@@ -1006,7 +1019,7 @@ export class UI {
         const who = `${BUILDINGS[forB].unit}s`;
         return S.b[forB].count ? `For ${who}. ` : `For ${who} (you have none yet). `;
       };
-      const hidden = () => !S.hearth[def.id] && spoils(S, def.desc);
+      const hidden = () => !S.hearth[def.id] && (spoils(S, def.desc) || (def.req && S.thaw < def.req));
       grid.append(this.buyButton({
         label: () => (hidden() ? '???' : def.name),
         cost: () => (hidden() ? '' : `${def.cost} ♦`),
@@ -1372,7 +1385,7 @@ export class UI {
       ] },
       { title: 'Cinders are your money', body: [
         flow('Poke the Ember', 'Heap', 'Haulers', 'Hoard'),
-        p('Click the Ember (or hold Space) and cinders fly out onto a heap. Haulers carry them to the Hoard on the right, and only delivered cinders can be spent.'),
+        p('Click the Ember (or hold Space) and cinders fly out onto a heap. Clicking fast also heats it up, so each hit knocks more loose. Haulers carry the cinders to the Hoard on the right, and only delivered cinders can be spent.'),
         p('Spend them in the Village: hire more Nubs, dig Burrows to house them, and buy upgrades. Bonkers hit the Ember for you.'),
       ] },
       { title: 'Leftovers keep you warm', body: [
@@ -1395,7 +1408,7 @@ export class UI {
           ['Huddle', 'Every Nub you house makes all Nubs work 1% harder.'],
           ['Kinship', 'Bonuses for having 10 or 25 of the same Nub.'],
           ['Chill ❄', 'Snowballs chill the Ember, and Bonkers hit a chilled Ember harder.'],
-          ['Heat 🔥', 'Puffers heat the Ember: more cinders per hit and a faster-burning heap.'],
+          ['Heat 🔥', 'Your pokes heat the Ember (Puffers too, later): more cinders per hit and a faster-burning heap.'],
           ['Crack', 'A snowball hitting a very hot Ember (Heat 40+): a big burst of damage.'],
           ['Sunmote', 'A golden spark that drifts by now and then. Click it (or press S) for a gift.'],
           ['Heartcoal', 'Earned each Thaw. Spend them in the Hearth on big boosts for the current run.'],
@@ -1490,6 +1503,11 @@ export class UI {
       switch (ev.type) {
         case 'thaw': {
           const unl = BUILDING_ORDER.filter((b) => BUILDINGS[b].unlock?.thaw === ev.level).map((b) => BUILDINGS[b].name);
+          for (const b of BUILDING_ORDER) {
+            if (!S.b[b].built) continue;
+            for (const u of BUILDINGS[b].upgrades) if (u.req === ev.level) unl.push(`${u.name} (${BUILDINGS[b].unit}s)`);
+          }
+          for (const hd of HEARTH) if (hd.req === ev.level) unl.push(`${hd.name} (Hearth)`);
           this.toast({ level: ev.level, name: THAW_NAMES[ev.level], sub: ['Cinders worth ×3', '+1 Heartcoal', ...(unl.length ? [`New: ${unl.join(', ')}`] : [])].join(' · ') }, 'thaw');
           if (ev.level === REKINDLE_MIN_THAW && S.meta.runs === 1) this.toast('The stars stir… Rekindling is now possible (Stars tab).', 'star');
           if (ev.level === MAX_THAW) this.toast('Spring! The Sunspire can be built.', 'big');
@@ -1582,10 +1600,10 @@ export class UI {
     const st = this.st;
     const el = this.tipEl || (this.tipEl = document.getElementById('tip'));
     const lines = [];
-    if (S.b.bellows.built || S.heat > 0.5) {
+    {
       const heat = Math.round(S.heat);
       const word = heat >= CRACK_MIN_HEAT ? 'Hot: snowballs crack it for big damage' : heat >= 10 ? 'Warm' : 'Cold';
-      lines.push(`🔥 Heat ${heat}/100 · ${word}. Hotter means more cinders per hit and a faster-burning heap.`);
+      lines.push(`🔥 Heat ${heat}/100 · ${word}. Poke fast to heat it: more cinders per hit and a faster-burning heap.`);
     }
     if (S.b.sling.count > 0) {
       const chill = S.chill;
@@ -1614,6 +1632,35 @@ export class UI {
     if (y + hgt > view.height - 4) y = clientY - view.top - hgt - 12;
     el.style.left = `${Math.max(4, x)}px`;
     el.style.top = `${Math.max(4, y)}px`;
+  }
+
+  // A small explanation popover under a HUD chip (click again, click elsewhere or Escape closes it).
+  chipPop(anchor, text) {
+    let pop = this.popEl;
+    if (!pop) {
+      pop = this.popEl = h('div', { class: 'chip-pop', role: 'status' });
+      document.body.append(pop);
+      const close = (e) => {
+        if (pop.hidden || (e.type === 'pointerdown' && (pop.contains(e.target) || e.target === pop._anchor))) return;
+        if (e.type === 'keydown' && e.key !== 'Escape') return;
+        pop.hidden = true;
+      };
+      document.addEventListener('pointerdown', close, true);
+      document.addEventListener('keydown', close, true);
+    }
+    if (!pop.hidden && pop._anchor === anchor) {
+      pop.hidden = true;
+      return;
+    }
+    pop._anchor = anchor;
+    pop.textContent = text;
+    pop.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    pop.style.left = `${Math.max(6, Math.min(innerWidth - w - 6, r.left))}px`;
+    pop.style.top = `${r.bottom + 6}px`;
+    clearTimeout(this.popT);
+    this.popT = setTimeout(() => { pop.hidden = true; }, 6000);
   }
 
   hideTip() {

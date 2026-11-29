@@ -6,7 +6,7 @@
 // The bot buys whatever maximises Δ[ln income + ln warmth] per cinder.
 import {
   BUILDINGS, UNIT_TYPES, HOARD_X, CRACK_HEAT_COST, CRACK_MULT, MAX_THAW, SUNSPIRE_COST, HEAT_YIELD, MAX_BURROWS,
-  PERKS, thawThreshold,
+  PERKS, thawThreshold, STOKE_MAX,
 } from '../src/config.js';
 import { createState } from '../src/sim/state.js';
 import { poke } from '../src/sim/world.js';
@@ -21,11 +21,11 @@ const UPS = {
   sling: ['packed', 'arm', 'freeze'],
   bellows: ['lungs', 'insul', 'sear'],
   kite: ['scoop', 'frames', 'tail'],
-  dig: ['claws', 'hotrock'],
-  boulder: ['heavy', 'downhill'],
-  wisp: ['bright', 'fresh'],
+  dig: ['claws', 'hotrock', 'twin'],
+  boulder: ['heavy', 'downhill', 'packing'],
+  wisp: ['bright', 'fresh', 'swarm'],
 };
-const HEARTH_PRIORITY = ['deep', 'emberheart', 'huddle', 'bigheap', 'molten', 'tunnels', 'whisper', 'avalanche', 'frostbite', 'ashfall', 'secondwind', 'golden'];
+const HEARTH_PRIORITY = ['deep', 'fever', 'emberheart', 'huddle', 'bigheap', 'ashfall', 'molten', 'tunnels', 'whisper', 'avalanche', 'frostbite', 'secondwind', 'golden'];
 
 function heatEq(st) {
   return Math.min(100, st.heatGain / Math.max(1e-9, st.heatDecay)) * 0.8;
@@ -56,8 +56,13 @@ export function flow(S, st) {
 
 export function objective(S, st) {
   const f = flow(S, st);
-  const income = (Math.min(f.P, f.C) + f.wispValue) * st.valuePerPiece;
-  const warmth = Math.max(0.03 * f.P, Math.min(Math.max(0, f.P - f.C), f.B)) * st.warmthMult;
+  // Carried cinders are banked, except the share the Foreman sends to the fire (stoke).
+  // Spills off a full heap give a little Warmth too.
+  const carried = Math.min(f.P, f.C);
+  const spill = Math.max(0, f.P - f.C - f.B);
+  const income = (carried * (1 - st.stoke) + f.wispValue) * st.valuePerPiece;
+  const heapBurn = Math.max(0.03 * f.P, Math.min(Math.max(0, f.P - f.C), f.B));
+  const warmth = (heapBurn + spill * st.spillWarmth + carried * st.stoke) * st.warmthMult;
   return Math.log(Math.max(1e-6, income)) + Math.log(Math.max(1e-6, warmth));
 }
 
@@ -235,6 +240,26 @@ function buyPerks(S, log) {
   }
 }
 
+/** Pick the stoke share (0..STOKE_MAX in steps) that maximises the objective right now. */
+function chooseStoke(S) {
+  if (!S.b.haul.up.foreman) return;
+  const keep = S.stoke;
+  let best = keep;
+  let bestV = -Infinity;
+  for (let k = 0; k <= 15; k++) {
+    const s = Math.min(STOKE_MAX, k * 0.05);
+    S.stoke = s;
+    S._dirty = true;
+    const v = objective(S, computeStats(S));
+    if (v > bestV + 1e-9) {
+      bestV = v;
+      best = s;
+    }
+  }
+  S.stoke = keep;
+  E.setStoke(S, best);
+}
+
 function record(S, log, what, cost) {
   log.push({ t: S.stats.playTime, kind: 'buy', what, cost });
 }
@@ -252,6 +277,12 @@ function decide(S, log, pokeUntil) {
       record(S, log, `build ${b}`, BUILDINGS[b].buildCost);
     }
   }
+  // Foreman's Whistle: cheap, and the stoke lever is worth having early.
+  if (!S.b.haul.up.foreman && E.checkUpgrade(S, 'haul', 'foreman').ok && E.upgradeCost(E.upgradeDef('haul', 'foreman'), 0) <= S.cinders * 0.25) {
+    E.buyUpgrade(S, 'haul', 'foreman');
+    record(S, log, 'haul.foreman', 250);
+  }
+  chooseStoke(S);
   for (const id of HEARTH_PRIORITY) {
     if (E.checkHearth(S, id).ok) {
       E.buyHearth(S, id);

@@ -59,8 +59,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .hud-cinders { font-size: clamp(18px, 2.1vw, 28px); font-weight: 800; color: var(--ember2); text-shadow: 0 2px 0 #000, 0 0 14px rgba(255, 150, 60, 0.45); white-space: nowrap; }
 .hud-cps { font-size: var(--fs-md); color: var(--ember); text-shadow: 0 1px 0 #000; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.chip { position: relative; pointer-events: auto; cursor: help; font-size: var(--fs-sm); line-height: 1.4; padding: 2px 7px; border-radius: var(--r-pill); background: rgba(10, 8, 16, 0.72); border: 1px solid var(--line); white-space: nowrap; }
-.chip::after { content: ''; position: absolute; inset: -11px -3px; } /* 44px tall hit area without a taller chip */
+/* Numbers use tabular digits and a minimum width so a chip doesn't change size under the cursor. */
+.chip { position: relative; pointer-events: auto; cursor: help; font-size: var(--fs-sm); line-height: 1.4; padding: 2px 7px; min-width: 44px; text-align: center; border-radius: var(--r-pill); background: rgba(10, 8, 16, 0.72); border: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chip-pop { position: fixed; z-index: 60; max-width: 260px; padding: var(--sp-4) var(--sp-5); background: rgba(16, 12, 24, 0.96); border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.4; color: var(--text); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
 .chip:focus-visible { outline: 2px solid var(--ember2); outline-offset: 1px; }
 .chip.heat { color: #ffb070; } .chip.chill { color: var(--chill); } .chip.coal { color: #ff8aa0; } .chip.star { color: var(--star); }
 .hud-left { grid-column: 1; grid-row: 1 / span 2; }
@@ -182,6 +183,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #tab-stars.fresh { color: var(--star); text-shadow: 0 0 10px rgba(185, 198, 255, 0.9); }
 .rekindle-quick.arrive { animation: arrive 0.9s ease-in-out 4; }
 @keyframes arrive { 0%, 100% { box-shadow: 0 0 0 0 rgba(185, 198, 255, 0); } 50% { box-shadow: 0 0 0 3px rgba(185, 198, 255, 0.9), 0 0 22px 4px rgba(185, 198, 255, 0.8); } }
+
+/* Foreman's Whistle (stoke): under the Gatherers. */
+.stoke { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.stoke-ico { font-size: 18px; }
+.stoke-main { flex: 1; display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.stoke-lab { font-size: var(--fs-sm); color: var(--text); }
+.stoke input[type='range'] { width: 100%; accent-color: var(--ember); }
 
 /* Valley tooltip (hover a Nub or building; tap a Nub on touch) and Nub portraits. */
 #tip { position: absolute; z-index: 5; max-width: 260px; padding: var(--sp-4) var(--sp-5); background: rgba(16, 12, 24, 0.94); border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.4; color: var(--text); pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -337,6 +345,11 @@ input[type='text'] { width: 100%; background: #0f0c16; border: 1px solid var(--l
 /* Touch / narrow: every control is at least 44px tall. */
 @media (max-width: 900px), (pointer: coarse) {
   .tab, .help-btn { min-height: 44px; }
+  /* 32px chips + 6px of invisible hit area above and below = 44px, with a 12px row gap so
+     neighbouring hit areas never overlap. */
+  .chip { min-height: 32px; padding: 4px 9px; }
+  .chip::after { content: ''; position: absolute; inset: -6px 0; }
+  .chips { gap: 12px 6px; }
   .help-btn { width: 44px; }
   .chipbtn { min-height: 44px; min-width: 52px; padding: 0 var(--sp-6); font-size: var(--fs-md); }
   .btn, select { min-height: 44px; }

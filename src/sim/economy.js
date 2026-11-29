@@ -2,7 +2,7 @@
 // Failed actions never mutate state.
 import {
   BUILDINGS, BURROW_COST, START_BURROWS, MAX_BURROWS, HEARTH, MAX_THAW, SUNSPIRE_COST,
-  NUBS_PER_BURROW, PERKS, REKINDLE_MIN_THAW, starlightFor, UNIT_TYPES,
+  NUBS_PER_BURROW, PERKS, REKINDLE_MIN_THAW, starlightFor, UNIT_TYPES, STOKE_MAX,
 } from '../config.js';
 import { idleNubs } from './stats.js';
 import { spawnUnit, initTransient } from './world.js';
@@ -246,6 +246,7 @@ export function checkHearth(S, id) {
   if (!def) return fail('Unknown');
   if (S.thaw < 1) return fail('Unlocks at Thaw 1', LOCKED);
   if (S.hearth[id]) return fail('Owned', MAX);
+  if (def.req && S.thaw < def.req) return fail(`Unlocks at Thaw ${def.req}`, LOCKED);
   if (S.heartcoals < def.cost) return fail('Not enough Heartcoals', FUNDS);
   return OK;
 }
@@ -275,15 +276,12 @@ export function respecHearth(S) {
   return OK;
 }
 
-export function setForeman(S, frac) {
-  if (!(S.b.haul.up.foreman > 0)) return fail("Requires Foreman's Whistle");
+/** Foreman's Whistle: the share of every delivery sent to the fire as Warmth (0..STOKE_MAX). */
+export function setStoke(S, frac) {
+  if (!(S.b.haul.up.foreman > 0)) return fail("Requires Foreman's Whistle", LOCKED);
   if (!Number.isFinite(frac)) return fail('Invalid');
-  S.foreman = Math.max(0, Math.min(0.95, frac));
-  return OK;
-}
-
-export function setRest(S, rest) {
-  S.haulRest = !!rest;
+  S.stoke = Math.max(0, Math.min(STOKE_MAX, frac));
+  S._dirty = true;
   return OK;
 }
 

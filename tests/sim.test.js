@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   thawThreshold, MAX_THAW, SUNSPIRE_COST, HEARTH, PERKS, NUBS_PER_BURROW, starlightFor, UNIT_TYPES,
-  BUILDINGS, MAX_SPARKS, OFFLINE_MAX_SEC,
+  BUILDINGS, MAX_SPARKS, OFFLINE_MAX_SEC, STOKE_MAX, SPILL_WARMTH, POKE_HEAT,
 } from '../src/config.js';
 import { createState } from '../src/sim/state.js';
-import { step, poke, clickSunmote, applyOffline, doThaw, inFlightPieces, carriedPieces, heapFill } from '../src/sim/world.js';
+import { step, poke, clickSunmote, applyOffline, doThaw, inFlightPieces, carriedPieces, heapFill, deposit } from '../src/sim/world.js';
 import { tick } from '../src/sim/game.js';
 import { getStats, idleNubs, totalNubs } from '../src/sim/stats.js';
 import * as E from '../src/sim/economy.js';
@@ -204,10 +204,10 @@ test('F4: hiring consumes exactly one idle Nub; burrows add exactly 2', () => {
   assert.equal(E.hire(S, 'bonk', 1).ok, false);
 });
 
-test('F5: warmth only from burning; thaw at threshold clears heap, ×3 value, +1 coal, unlocks, cap 10', () => {
+test('F5: warmth from burning (and a share of spills); thaw at threshold clears heap, ×3 value, +1 coal, unlocks, cap 10', () => {
   const S = createState(4);
   run(S, 10, (s, i) => i % 6 === 0 && poke(s, 100, 260));
-  assert.ok(Math.abs(S.warmth - S.acc.burned) < 1e-6, 'warmth == burned pieces (×1 mult, no thaw yet)');
+  assert.ok(Math.abs(S.warmth - (S.acc.burned + S.acc.lost * SPILL_WARMTH)) < 1e-6, 'warmth == burned + spilled share (×1 mult, no thaw yet)');
   const v0 = getStats(S).valuePerPiece;
   assert.equal(E.isUnlocked(S, 'bellows'), false);
   S.warmth = thawThreshold(0);
@@ -310,25 +310,75 @@ test('F10: sunmotes spawn, can be clicked for a buff, and buffs expire', () => {
   assert.equal(T.sunmote.active, null);
 });
 
-test('F11: Foreman threshold and Rest stop new collector trips', () => {
+test('F11: Foreman stoke sends a share of each delivery to the fire as Warmth', () => {
   const S = createState(10);
   S.cinders = 1e9;
-  E.hire(S, 'haul');
-  assert.equal(E.setForeman(S, 0.5).ok, false, 'needs the upgrade');
+  assert.equal(E.setStoke(S, 0.5).ok, false, 'needs the upgrade');
   assert.equal(E.buyUpgrade(S, 'haul', 'foreman').ok, true);
-  assert.equal(E.setForeman(S, 0.9).ok, true);
-  // heap well below 90%: haulers at the hoard must stay idle
-  for (let c = 0; c < 20; c++) S.heap[c] = 1;
-  run(S, 5);
-  assert.ok(heapFill(S) < 0.9);
-  assert.ok(S.units.filter((u) => u.type === 'haul').every((u) => u.s === 'idle'), 'all idle');
-  E.setForeman(S, 0);
-  E.setRest(S, true);
-  run(S, 3);
-  assert.ok(S.units.filter((u) => u.type === 'haul').every((u) => u.s === 'idle'), 'rest keeps idle');
-  E.setRest(S, false);
-  run(S, 1);
-  assert.ok(S.units.some((u) => u.type === 'haul' && u.s !== 'idle'), 'work resumes');
+  assert.equal(E.setStoke(S, 0.99).ok, true);
+  assert.equal(S.stoke, STOKE_MAX, 'clamped');
+  E.setStoke(S, 0.5);
+  const st = getStats(S);
+  const c0 = S.cinders;
+  const w0 = S.warmth;
+  deposit(S, st, 100, 'haul', 0);
+  assert.ok(Math.abs(S.cinders - c0 - 50 * st.valuePerPiece) < 1e-6, 'half banked');
+  assert.ok(Math.abs(S.warmth - w0 - 50 * st.warmthMult) < 1e-6, 'half burned');
+  // no stoking at Spring: everything is banked
+  S.thaw = MAX_THAW;
+  S._dirty = true;
+  const c1 = S.cinders;
+  deposit(S, getStats(S), 10, 'haul', 0);
+  assert.ok(Math.abs(S.cinders - c1 - 10 * getStats(S).valuePerPiece) < 1e-6);
+});
+
+test('Spilled cinders give a little Warmth (more with Ashfall); player pokes stoke Heat', () => {
+  const S = createState(12);
+  // fill the heap, then land more: the extra spills
+  const st = getStats(S);
+  for (let c = 0; c < S.heap.length; c++) S.heap[c] = 10; // over-full, but far from a Thaw
+  const w0 = S.warmth;
+  const lost0 = S.acc.lost;
+  const burned0 = S.acc.burned;
+  S.sparks.length = 0;
+  S.sparks.push({ x0: 200, y0: 200, vx: 0, vy: 0, t: 0, dur: 0.01, tx: 200, amt: 100 });
+  run(S, 0.1);
+  const spilled = S.acc.lost - lost0;
+  assert.ok(spilled > 99, 'spilled');
+  const fromSpill = S.warmth - w0 - (S.acc.burned - burned0) * st.warmthMult;
+  assert.ok(Math.abs(fromSpill - spilled * SPILL_WARMTH * st.warmthMult) < 1e-6, 'spill warmth');
+  // pokes: the player's own add Heat, the Poking Pal's do not
+  const P = createState(13);
+  poke(P, 120, 262);
+  assert.ok(Math.abs(P.heat - POKE_HEAT) < 1e-9);
+  P.heat = 0;
+  P.meta.perks.autopoke = 1;
+  for (let i = 0; i < 120; i++) tick(P, 1 / 60);
+  assert.ok(P.heat < 0.01, 'Poking Pal does not stoke');
+});
+
+test('Thaw gifts: new upgrades and the Spring Fever Hearth item open at their Thaw', () => {
+  const S = createState(14);
+  S.cinders = 1e30;
+  for (const b of ['dig', 'boulder', 'wisp']) S.b[b].built = true;
+  S.thaw = 4;
+  assert.equal(E.checkUpgrade(S, 'dig', 'twin').code, E.LOCKED);
+  S.thaw = 5;
+  const r0 = getStats(S).digRate;
+  assert.equal(E.buyUpgrade(S, 'dig', 'twin').ok, true);
+  assert.ok(Math.abs(getStats(S).digRate / r0 - 1.5) < 1e-9);
+  assert.equal(E.checkUpgrade(S, 'boulder', 'packing').code, E.LOCKED);
+  assert.equal(E.checkUpgrade(S, 'wisp', 'swarm').code, E.LOCKED);
+  S.thaw = 8;
+  S._dirty = true;
+  assert.equal(E.buyUpgrade(S, 'boulder', 'packing').ok, true);
+  assert.equal(E.buyUpgrade(S, 'wisp', 'swarm').ok, true);
+  S.heartcoals = 5;
+  assert.equal(E.checkHearth(S, 'fever').code, E.LOCKED);
+  S.thaw = 9;
+  const d0 = getStats(S).dmgMult;
+  assert.equal(E.buyHearth(S, 'fever').ok, true);
+  assert.ok(Math.abs(getStats(S).dmgMult / d0 - 1.25) < 1e-9);
 });
 
 test('Rekindle: grants Σk² starlight, resets the run, keeps meta; perks apply', () => {

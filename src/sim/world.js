@@ -2,7 +2,7 @@
 import {
   BUILDINGS, UNIT, UNIT_TYPES, GROUND, EMBER_X, EMBER_Y, EMBER_R, HEAP_X0, HEAP_X1, COL_W, NCOLS,
   HEAP_MAX_H, HOARD_X, GRAVITY, MAX_SPARKS, MAX_THAW, CHILL_DECAY, HEAT_YIELD, CRACK_MIN_HEAT,
-  CRACK_HEAT_COST, CRACK_MULT, SUNMOTE, BUFFS, OFFLINE_MIN_SEC, OFFLINE_MAX_SEC,
+  CRACK_HEAT_COST, CRACK_MULT, SUNMOTE, BUFFS, OFFLINE_MIN_SEC, OFFLINE_MAX_SEC, POKE_HEAT,
   thawThreshold,
 } from '../config.js';
 import { rand, randRange, randInt } from './rng.js';
@@ -288,11 +288,9 @@ function landPieces(S, st, c, amt) {
     }
   }
   if (rem > 0) {
-    if (st.ashfall) {
-      burnInto(S, st, rem);
-    } else {
-      S.acc.lost += rem;
-    }
+    // Spilled: lost as cinders, but a little of it still warms the ground (more with Ashfall).
+    S.acc.lost += rem;
+    addWarmth(S, st, rem * st.spillWarmth);
     if (S.time - S.lastOverflow > 0.25) S.events.push({ type: 'smoke', x: colX(c) });
     S.lastOverflow = S.time;
   }
@@ -300,7 +298,11 @@ function landPieces(S, st, c, amt) {
 
 function burnInto(S, st, pieces) {
   S.acc.burned += pieces;
-  if (S.thaw < MAX_THAW) {
+  addWarmth(S, st, pieces);
+}
+
+function addWarmth(S, st, pieces) {
+  if (S.thaw < MAX_THAW && pieces > 0) {
     const w = pieces * st.warmthMult;
     S.warmth += w;
     S.rate.winW += w;
@@ -407,6 +409,12 @@ function pickTallCol(S, cap) {
 
 export function deposit(S, st, pieces, src, x, mult = 1) {
   if (!(pieces > 0)) return;
+  // Foreman's Whistle: part of every delivery goes to the fire as Warmth instead of the bank.
+  if (st.stoke > 0) {
+    const fire = pieces * st.stoke;
+    burnInto(S, st, fire);
+    pieces -= fire;
+  }
   const value = pieces * st.valuePerPiece * mult;
   S.cinders += value;
   S.stats.lifetime += value;
@@ -459,17 +467,6 @@ function flyTo(u, tx, ty, speed, dt) {
   return -1;
 }
 
-export function collectorsWorking(S, st = getStats(S)) {
-  return canHaul(S, st);
-}
-
-function canHaul(S, st) {
-  if (S.haulRest) return false;
-  if (st.hasForeman && S.foreman > 0) {
-    return st.heapCap > 0 && S.heapTotal / st.heapCap >= S.foreman;
-  }
-  return true;
-}
 
 function updateUnit(S, st, u, dt) {
   u.px = u.x;
@@ -581,10 +578,6 @@ function hauler(S, st, u, dt) {
       followSurface(S, u, dt);
       if (u.t > 0) {
         u.t -= dt;
-        return 0;
-      }
-      if (!canHaul(S, st)) {
-        u.t = 0.25 + rand(S) * 0.25;
         return 0;
       }
       const p = pickNearCol(S, st.haulCap, st.heapCap);
@@ -705,10 +698,6 @@ function kiter(S, st, u, dt) {
         u.t -= dt;
         return 0;
       }
-      if (!canHaul(S, st)) {
-        u.t = 0.4 + rand(S) * 0.3;
-        return 0;
-      }
       const p = pickTallCol(S, st.kiteCap);
       if (!p) {
         u.t = 0.4 + rand(S) * 0.3;
@@ -769,8 +758,6 @@ function digger(S, st, u, dt) {
   if (Math.abs(tx - u.x) > 0.5) {
     u.x += Math.sign(tx - u.x) * Math.min(Math.abs(tx - u.x), 30 * dt);
     u.face = Math.sign(tx - u.x) || u.face;
-    u.digging = false;
-  } else if (!canHaul(S, st)) {
     u.digging = false;
   } else {
     const got = takeFrom(S, u.tc, st.digRate * dt, 3);
@@ -894,7 +881,7 @@ function wisp(S, st, u, dt) {
  * Player poke. Click-rate throttling is done by the input layer on the wall clock; the sim
  * only caps pokes per tick as a sanity limit (auto-clickers, input bursts).
  */
-export function poke(S, px, py) {
+export function poke(S, px, py, stoke = true) {
   if (S.lastPoke === S.time) {
     if (S._pokesThisTick >= POKES_PER_TICK) return false;
     S._pokesThisTick++;
@@ -913,6 +900,7 @@ export function poke(S, px, py) {
     cx = EMBER_X + EMBER_R - 6;
   }
   strike(S, st, st.pokeDmg, cx, cy, 'poke');
+  if (stoke) S.heat = Math.min(100, S.heat + POKE_HEAT);
   S.stats.pokes++;
   return true;
 }

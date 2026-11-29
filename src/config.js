@@ -24,7 +24,7 @@ export const MAX_THAW = 10;
 export const THAW_VALUE = 3; // cinder value multiplier per thaw
 // Warmth needed for each Thaw (index = current thaw level). Fitted by tools/tune.js so the
 // efficient-player bot (who Rekindles optimally) first reaches each Thaw at TARGET times.
-export const THAW_TABLE = [3940, 113000, 1210000, 4580000, 16700000, 75900000, 456000000, 1510000000, 9210000000, 45700000000];
+export const THAW_TABLE = [6580, 324000, 5010000, 19900000, 70800000, 236000000, 2430000000, 5490000000, 40500000000, 111000000000];
 export const HEAP_BASE_CAP = 160; // pieces at thaw 0
 export const HEAP_CAP_GROWTH = 2.6; // per thaw
 export const BURN_RATE = 0.03; // fraction of heap pieces burned per second (before heat)
@@ -43,6 +43,13 @@ export const OFFLINE_EFFICIENCY = 0.5;
 export const MAX_SPARKS = 600;
 export const POKE_MIN_INTERVAL = 0.05; // max 20 pokes/s
 export const POKE_DPS_SHARE = 0.03;
+export const POKE_HEAT = 0.5; // Heat added by each of the player's own pokes (not the Poking Pal)
+
+// Spilled cinders (off a full heap) still give a little Warmth; Ashfall raises the share.
+export const SPILL_WARMTH = 0.1;
+export const ASHFALL_SPILL_WARMTH = 0.3;
+// Foreman's Whistle: the share of each delivery sent to the fire (Warmth) instead of the bank.
+export const STOKE_MAX = 0.75;
 
 export const HEAT_DECAY = 0.04; // fraction per second
 export const HEAT_YIELD = 0.5; // +50% sparks at 100 heat
@@ -105,7 +112,7 @@ export const BUILDINGS = {
     upgrades: [
       { id: 'baskets', name: 'Bigger Baskets', base: 20, growth: 1.6, max: [8, 4], desc: 'Haulers carry more per trip.' },
       { id: 'feet', name: 'Quick Feet', base: 60, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Haulers walk 12% faster.' },
-      { id: 'foreman', name: "Foreman's Whistle", base: 250, growth: 1, max: [1, 0], desc: 'Lets your collectors wait until the heap is as full as you choose. Cinders left on the heap burn into Warmth, so waiting trades spending money for faster Thaws.' },
+      { id: 'foreman', name: "Foreman's Whistle", base: 250, growth: 1, max: [1, 0], desc: 'Lets you send part of every delivery to the fire instead of the bank. Those cinders become Warmth: trade money for faster Thaws whenever you like.' },
       { id: 'sleds', name: 'Sleds', base: 5000, growth: 1, max: [1, 0], req: 2, desc: 'Haulers get back to the heap 60% faster.' },
     ],
     kinship: [
@@ -181,6 +188,7 @@ export const BUILDINGS = {
     hire: { base: 2.5e5, growth: 1.3 },
     upgrades: [
       { id: 'claws', name: 'Sharp Claws', base: 5e5, growth: 1.6, max: [8, 4], desc: 'Diggers dig faster.' },
+      { id: 'twin', name: 'Twin Tunnels', base: 2e9, growth: 3, max: [1, 1], req: 5, maxAbs: 3, desc: 'Diggers dig 50% faster.' },
       { id: 'hotrock', name: 'Hot Rocks', base: 1.5e6, growth: 2.4, max: [2, 1], maxAbs: 6, desc: 'Each Digger also warms the Ember a little.' },
     ],
     kinship: [
@@ -200,6 +208,7 @@ export const BUILDINGS = {
     upgrades: [
       { id: 'heavy', name: 'Heavier Snow', base: 8e6, growth: 1.6, max: [8, 4], desc: 'Boulders hit harder.' },
       { id: 'downhill', name: 'Downhill', base: 1.5e7, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Rollers push 15% faster.' },
+      { id: 'packing', name: 'Packed Boulders', base: 1e11, growth: 3, max: [1, 1], req: 7, maxAbs: 3, desc: 'Boulders hit 40% harder.' },
     ],
     kinship: [
       { n: 10, id: 'boul10', desc: 'Snowballing: boulders hit 50% harder' },
@@ -217,6 +226,7 @@ export const BUILDINGS = {
     upgrades: [
       { id: 'bright', name: 'Bright Wisps', base: 5e8, growth: 1.6, max: [8, 4], desc: 'Wisps catch more at a time.' },
       { id: 'fresh', name: 'Fresh Glow', base: 1e9, growth: 2.2, max: [3, 2], desc: 'Caught cinders are worth 20% more.' },
+      { id: 'swarm', name: 'Swarm Song', base: 1e12, growth: 3, max: [1, 1], req: 8, maxAbs: 3, desc: 'Wisps catch 25% more often.' },
     ],
     kinship: [
       { n: 10, id: 'wisp10', desc: 'Glow: Sunmote gifts last 50% longer' },
@@ -251,8 +261,9 @@ export const HEARTH = [
   { id: 'tunnels', name: 'Tunnel Vision', cost: 1, desc: 'Diggers dig twice as fast.' },
   { id: 'avalanche', name: 'Avalanche', cost: 2, desc: 'Boulders hit 2.5× harder.' },
   { id: 'golden', name: 'Golden Hour', cost: 1, desc: 'Sunmotes show up twice as often.' },
-  { id: 'ashfall', name: 'Ashfall', cost: 2, desc: 'Cinders that spill off a full heap burn into Warmth instead of being wasted.' },
+  { id: 'ashfall', name: 'Ashfall', cost: 2, desc: 'Cinders that spill off a full heap give three times the Warmth.' },
   { id: 'secondwind', name: 'Second Wind', cost: 1, desc: 'While you’re away, the valley keeps going at full speed instead of half.' },
+  { id: 'fever', name: 'Spring Fever', cost: 1, req: 9, desc: 'Every Nub works 25% harder.' },
 ];
 
 // ---------------------------------------------------------------- rekindle (prestige) & constellation (permanent)

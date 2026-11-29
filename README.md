@@ -33,7 +33,7 @@ you leave; Options has Export/Import and a hard reset.
 | Warmth & Thaw | start | Cinders left on the heap burn and warm the ground. Each Thaw: cinders ×3, +1 Heartcoal, new colour, new buildings. |
 | Units | Thaws 0–6 | Bonkers, Haulers, Slingers (Chill), Puffers (Heat → Thermal Cracks), Kiters, Diggers, Rollers, Wisps. Kinship milestones cross-buff unit types. |
 | Hearth | Thaw 1 | 12 Heartcoal upgrades; free respec. |
-| Rekindle & Constellation | Thaw 3 | Prestige: reset the run for Starlight (2×(1²+…+T²)). Permanent multipliers, head starts and **automation** of earlier chores (auto-poke, auto-burrow, auto-hire, auto-upgrade, auto-sunmote, auto-hearth). |
+| Rekindle & Constellation | Thaw 3 | Prestige: reset the run for Starlight (more for higher Thaws). Permanent multipliers, head starts and **automation** of earlier chores (auto-poke, auto-burrow, auto-hire, auto-upgrade, auto-sunmote, auto-hearth). |
 | Sunspire | Thaw 10 | The finale. |
 
 ## Develop

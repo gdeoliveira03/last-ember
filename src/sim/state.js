@@ -1,6 +1,6 @@
 // Game state creation and (de)serialisation. Only plain data is persisted; entities
 // (units, sparks, …) are transient and rebuilt from unit counts on load.
-import { BUILDINGS, BUILDING_ORDER, NCOLS, START_BURROWS, VERSION, HEARTH, MAX_THAW, MAX_BURROWS, NUBS_PER_BURROW, START_CINDERS, PERKS } from '../config.js';
+import { BUILDINGS, BUILDING_ORDER, NCOLS, START_BURROWS, VERSION, HEARTH, MAX_THAW, MAX_BURROWS, NUBS_PER_BURROW, START_CINDERS, PERKS, STOKE_MAX } from '../config.js';
 import { initTransient, inFlightPieces, carriedPieces } from './world.js';
 
 export function defaultSettings() {
@@ -51,8 +51,7 @@ export function createState(seed = 12345) {
     b,
     hearth: {},
     heap: new Array(NCOLS).fill(0),
-    foreman: 0,
-    haulRest: false,
+    stoke: 0, // Foreman's Whistle: share of deliveries sent to the fire
     sunmote: { timer: 75, active: null },
     buffs: [],
     ended: null,
@@ -97,8 +96,7 @@ export function serialize(S) {
     b,
     hearth: { ...S.hearth },
     heap: Array.from(S.heap),
-    foreman: S.foreman,
-    haulRest: S.haulRest,
+    stoke: S.stoke,
     sunmote: { timer: S.sunmote.timer, active: S.sunmote.active ? { ...S.sunmote.active } : null },
     buffs: S.buffs.map((x) => ({ ...x })),
     ended: S.ended ? { ...S.ended } : null,
@@ -170,8 +168,8 @@ export function deserialize(data) {
   if (Array.isArray(data.heap) && data.heap.length === NCOLS) {
     for (let c = 0; c < NCOLS; c++) S.heap[c] = Math.max(0, num(data.heap[c]));
   }
-  S.foreman = Math.max(0, Math.min(0.95, num(data.foreman)));
-  S.haulRest = !!data.haulRest;
+  // (Older saves had a Foreman heap threshold and a Rest toggle; both are gone and ignored.)
+  S.stoke = Math.max(0, Math.min(STOKE_MAX, num(data.stoke)));
   if (data.sunmote && typeof data.sunmote === 'object') {
     S.sunmote.timer = Math.max(0, num(data.sunmote.timer, 75));
     const a = data.sunmote.active;
