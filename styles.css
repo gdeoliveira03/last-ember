@@ -232,6 +232,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .runs li.now { color: var(--ember2); }
 .runs li.now .gain { color: var(--ember2); }
 
+/* Backup reminder: a toast that stays until answered */
+.toast.nudge { pointer-events: auto; display: flex; flex-direction: column; gap: var(--sp-4); text-align: left; max-width: 420px; border-color: var(--ember); }
+.toast.nudge .row { display: flex; gap: var(--sp-3); justify-content: flex-end; }
+/* State cues that don't rely on colour alone: buyable things get a solid left bar, things
+   blocked by something you can fix get a dashed border. */
+.buy.ready, .act.ready { box-shadow: inset 3px 0 0 var(--st-ready); }
+.act.blocked { border-style: dashed; border-color: var(--st-blocked); }
+
 /* Another tab has the game */
 .paused { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(4, 2, 8, 0.82); }
 .paused[hidden] { display: none; }

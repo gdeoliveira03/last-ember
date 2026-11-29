@@ -14,6 +14,9 @@ export function defaultSettings() {
     numbers: 'short',
     hints: true,
     shake: true,
+    flash: true, // full-screen flashes (Thaw, Rekindle)
+    lastBackup: 0, // when the save was last exported (ms)
+    backupSnooze: 0, // "Later" on the backup reminder (ms)
   };
 }
 

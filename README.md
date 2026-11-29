@@ -11,7 +11,7 @@ back into the sky.
 
 ## Play
 
-**In your browser:** <https://gdeoliveira03.github.io/last-ember/>
+**In your browser:** <https://gdeoliveira03.github.io/last-ember/> · it can be installed as an app (your browser's install button, or Share → Add to Home Screen on iPhone) and plays offline.
 
 **Locally:**
 
@@ -22,7 +22,7 @@ npm start
 Then open <http://localhost:5173>. (Any static file server works; ES modules need http://, not file://.)
 
 **Controls:** click or hold on the Ember (or hold <kbd>Space</kbd>) to poke it · hover (or tap) a Nub or building to see what it is · click a building to
-jump to its card · <kbd>H</kbd> or the ? button opens How to play · <kbd>1</kbd>–<kbd>5</kbd> switch tabs. The game saves every 10 seconds and when
+jump to its card · <kbd>B</kbd> digs a Burrow · <kbd>H</kbd> or the ? button opens How to play · <kbd>1</kbd>–<kbd>5</kbd> switch tabs. The game saves every 10 seconds and when
 you leave; Options has Export/Import and a hard reset.
 
 ## How it plays

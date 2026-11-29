@@ -39,7 +39,10 @@ const loaded = readSave();
 const S = loaded || createState((Date.now() % 2147483647) | 0);
 if (!S.stats.startedAt) S.stats.startedAt = Date.now();
 // New games honour the OS "reduce motion" setting (existing saves keep their choice).
-if (!loaded && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) S.settings.shake = false;
+if (!loaded && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+  S.settings.shake = false;
+  S.settings.flash = false;
+}
 
 const canvas = document.getElementById('game');
 const renderer = new Renderer(canvas);
@@ -424,6 +427,8 @@ window.addEventListener('keydown', (e) => {
     playerPoke(EMBER_X + Math.cos(a) * EMBER_R, EMBER_Y + Math.sin(a) * EMBER_R);
   } else if (e.code === 'KeyH') {
     ui.showGuide();
+  } else if (e.code === 'KeyB') {
+    ui.digBurrowKey();
   } else if (e.code === 'KeyS' && S.sunmote.active) {
     // Keyboard way to catch a Sunmote (otherwise mouse/touch only).
     clickSunmote(S);
@@ -472,3 +477,12 @@ window.lastEmber = {
     return r;
   },
 };
+
+// ---------------------------------------------------------------- install / offline
+// The service worker makes the game installable and playable offline (network first, so
+// online players always get the latest version). Installed copies also ask the browser to keep
+// their storage, so the save isn't cleared after a few weeks without visits.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+if (window.matchMedia?.('(display-mode: standalone)').matches) navigator.storage?.persist?.().catch(() => {});

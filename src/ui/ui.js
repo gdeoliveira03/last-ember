@@ -536,6 +536,7 @@ export class UI {
     this.updateHint();
     this.updateGoal();
     this.updateTitle();
+    if (!this.nudgeShown && ((this.nudgeT = (this.nudgeT || 0) + 1) % 40 === 0)) this.checkBackupNudge();
   }
 
   // What the player has of each currency, and how fast it grows (per second; 0 if it
@@ -1354,6 +1355,7 @@ export class UI {
       this.toggle('Sound effects', () => st.sfx, (v) => { st.sfx = v; apply(); }),
       this.toggle('Music', () => st.music, (v) => { st.music = v; apply(); }),
       this.toggle('Screen shake', () => st.shake, (v) => { st.shake = v; apply(); }),
+      this.toggle('Screen flashes (Thaw, Rekindle)', () => st.flash, (v) => { st.flash = v; apply(); }),
       this.toggle('Hints', () => st.hints, (v) => { st.hints = v; apply(); }),
       sel('Particles', 'particles', [['high', 'High'], ['low', 'Low']]),
       sel('Numbers', 'numbers', [['short', '1.23M'], ['sci', '1.23e6']])));
@@ -1371,25 +1373,70 @@ export class UI {
         h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'About'),
       h('p', { class: 'muted' }, 'Last Ember: a small, finishable incremental game. Strike the Ember, carry its cinders, let the rest warm the frozen ground, and bring back the sun.'),
-      h('p', { class: 'muted' }, `Keys: Space = poke${metSunmote(S) ? ' · S = catch a Sunmote' : ''} · H = how to play · 1–5 = tabs (←/→ inside the tab bar).`),
+      h('p', { class: 'muted' }, `Keys: Space = poke · B = dig a Burrow${metSunmote(S) ? ' · S = catch a Sunmote' : ''} · H = how to play · 1–5 = tabs (←/→ inside the tab bar).`),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.showGuide() }, 'How to play'))));
     return wrap;
+  }
+
+  // Save the game to a local .txt file (nothing leaves the browser) and remember when.
+  downloadSave(text = this.o.exportSave()) {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: `last-ember-save-${stamp}.txt` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    this.S.settings.lastBackup = Date.now();
+    this.o.save();
+  }
+
+  // Browsers can clear a site's data (Safari after weeks without a visit), so every few days of
+  // play a small card offers a one-click backup. "Later" waits another few days.
+  checkBackupNudge() {
+    const S = this.S;
+    if (this.nudgeShown || this.heldToasts || this.pausedEl?.hidden === false) return;
+    if (S.stats.playTime < 30 * 60) return;
+    const DAYS = 3 * 24 * 3600 * 1000;
+    if (Date.now() - Math.max(S.settings.lastBackup, S.settings.backupSnooze) < DAYS) return;
+    if (this.modalRoot.querySelector('.modal-back')) return;
+    this.nudgeShown = true;
+    const card = h('div', { class: 'toast nudge', role: 'status' },
+      h('div', {}, 'Back up your save? Browsers can clear site data, and a file keeps your progress safe.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small primary', type: 'button', onclick: () => {
+          this.downloadSave();
+          card.remove();
+          this.toast('Backup downloaded');
+        } }, 'Download backup'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => {
+          S.settings.backupSnooze = Date.now();
+          card.remove();
+        } }, 'Later')));
+    this.toasts.append(card);
+  }
+
+  // B key: dig Burrows in the current buy mode.
+  digBurrowKey() {
+    const S = this.S;
+    const n = this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows));
+    const r = E.buildBurrow(S, n);
+    if (!r.ok) {
+      this.o.audio.error();
+      this.toast(r.reason);
+    }
+    this.update();
   }
 
   showExport() {
     const ta = h('textarea', { readonly: true, rows: '6', 'aria-label': 'Exported save' });
     ta.value = this.o.exportSave();
     this.modal('Export save', h('div', {}, h('p', { class: 'muted' }, 'Copy this text somewhere safe, or download it as a file.'), ta), [
-      { label: 'Download .txt', keepOpen: true, onClick: () => {
-        // Local file save from in-page data; nothing leaves the browser.
-        const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
-        const a = h('a', { href: URL.createObjectURL(new Blob([ta.value], { type: 'text/plain' })), download: `last-ember-save-${stamp}.txt` });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      { label: 'Download .txt', keepOpen: true, onClick: () => this.downloadSave(ta.value) },
+      { label: 'Copy', primary: true, keepOpen: true, onClick: () => {
+        ta.select();
+        navigator.clipboard?.writeText(ta.value).then(() => this.toast('Copied'), () => document.execCommand('copy'));
+        this.S.settings.lastBackup = Date.now();
       } },
-      { label: 'Copy', primary: true, keepOpen: true, onClick: () => { ta.select(); navigator.clipboard?.writeText(ta.value).then(() => this.toast('Copied'), () => document.execCommand('copy')); } },
       { label: 'Close' },
     ]);
     setTimeout(() => ta.select(), 50);

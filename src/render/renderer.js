@@ -102,6 +102,7 @@ export class Renderer {
   setOptions(settings) {
     this.particles = settings.particles;
     this.shakeOn = settings.shake;
+    this.flashOn = settings.flash !== false;
   }
 
   toWorld(clientX, clientY) {
@@ -154,7 +155,7 @@ export class Renderer {
           this.line(ev.x, ev.y, ev.ux, ev.uy, '#9ff3ff');
           break;
         case 'thaw':
-          this.flash = 1;
+          if (this.flashOn) this.flash = 1;
           this.flashColor = '255,240,210';
           this.addShake(4);
           this.sink = { h: Float64Array.from(this.lastHeights), t: 0 };
@@ -173,13 +174,13 @@ export class Renderer {
           }
           break;
         case 'rekindle':
-          this.flash = 1;
+          if (this.flashOn) this.flash = 1;
           this.flashColor = '200,220,255';
           this.sink = { h: Float64Array.from(this.lastHeights), t: 0 };
           break;
         case 'finale':
           this.finale = { t: 0 };
-          this.flash = 0.6;
+          if (this.flashOn) this.flash = 0.6;
           break;
         case 'build':
         case 'hire':
