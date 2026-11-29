@@ -172,7 +172,7 @@ function savingText(missing, w, fill) {
 const HINTS = [
   { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || S.meta.perks.autopoke },
   { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
-  { id: 'hire', text: 'Hire a Bonker in the Bonk Den (Village tab) to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
+  { id: 'hire', text: 'Pick Bonkers in the Village tab and hire one to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
   { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow in the Hoard card: each one houses 2 Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
   { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
   { id: 'overflow', text: 'The heap is full: new cinders smoulder away. Hire collectors or dig a Deeper Pit.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
@@ -191,6 +191,8 @@ export class UI {
     this.o = opts; // { save, exportSave, importSave, reset, audio, renderer, onSettings }
     this.tab = 'village';
     this.buyN = 1;
+    this.vsel = 'hoard'; // building shown in the Village tab
+    this.goalTarget = undefined;
     this.sig = '';
     this.updaters = [];
     this.hint = null;
@@ -209,6 +211,8 @@ export class UI {
     this.panel = document.getElementById('panel');
     this.toasts = document.getElementById('toasts');
     this.hintEl = document.getElementById('hint');
+    this.goalEl = document.getElementById('goal');
+    this.buildGoal();
     this.modalRoot = document.getElementById('modal-root');
     this.buildHud();
     this.tabsEl = h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Panels', onkeydown: (e) => this.tabKey(e) });
@@ -363,7 +367,7 @@ export class UI {
 
   signature() {
     const S = this.S;
-    const parts = [this.tab, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
+    const parts = [this.tab, this.vsel, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
     for (const b of BUILDING_ORDER) parts.push(S.b[b].built ? 1 : 0, E.isUnlocked(S, b) ? 1 : 0);
     parts.push(S.b.haul.up.foreman ? 1 : 0, this.visibleTabs().length, S.settings.numbers);
     return parts.join('|');
@@ -421,6 +425,7 @@ export class UI {
     this.updateHud();
     for (const u of this.updaters) u();
     this.updateHint();
+    this.updateGoal();
   }
 
   // What the player has of each currency, and how fast it grows (per second; 0 if it
@@ -523,26 +528,102 @@ export class UI {
   }
 
   // -------------------------------------------------------------- village
+  // Buildings shown in the Village picker, in valley order: every built or unlocked one plus a
+  // single teaser for the next locked building.
+  villageList() {
+    const S = this.S;
+    const list = [];
+    let teaser = false;
+    for (const b of BUILDING_ORDER) {
+      if (b === 'hoard' || S.b[b].built) list.push({ b, kind: 'built' });
+      else if (E.isUnlocked(S, b)) list.push({ b, kind: 'new' });
+      else if (!teaser) {
+        teaser = true;
+        list.push({ b, kind: 'locked' });
+      }
+    }
+    return list;
+  }
+
+  // Anything in this building the player could buy right now (ignores what automation buys).
+  readyIn(b) {
+    const S = this.S;
+    const def = BUILDINGS[b];
+    if (b !== 'hoard' && !S.b[b].built) return E.isUnlocked(S, b) && E.checkBuild(S, b).ok;
+    if (b === 'hoard' && !(S.meta.perks.autoburrow && E.autoOn(S, 'burrow')) && E.checkBurrow(S, 1).ok) return true;
+    if (def.hire && !(S.meta.perks.autohire && E.autoOn(S, 'hire', b)) && E.checkHire(S, b, 1).ok) return true;
+    if (S.meta.perks.autoup && E.autoOn(S, 'up', b)) return false;
+    return def.upgrades.some((u) => E.checkUpgrade(S, b, u.id).ok);
+  }
+
+  selectBuilding(b, { focusChip = false } = {}) {
+    this.vsel = b;
+    this.update(true);
+    this.body.scrollTop = 0;
+    if (focusChip) this.body.querySelector(`.bchip[data-b="${b}"]`)?.focus();
+  }
+
+  pickKey(e, ids) {
+    const i = ids.indexOf(this.vsel);
+    let j = null;
+    if (e.key === 'ArrowRight') j = (i + 1) % ids.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + ids.length) % ids.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = ids.length - 1;
+    if (j == null) return;
+    e.preventDefault();
+    this.selectBuilding(ids[j], { focusChip: true });
+  }
+
   tab_village() {
     const S = this.S;
     const wrap = h('div', { class: 'village' });
     const modes = [1, 10, 100, 'max'];
     wrap.append(h('div', { class: 'buy-mode' }, h('span', {}, 'Buy'),
       ...modes.map((m) => h('button', { class: `chipbtn${this.buyN === m ? ' active' : ''}`, onclick: () => { this.buyN = m; this.update(); } }, m === 'max' ? 'Max' : `×${m}`))));
-    const goal = this.goalLine();
-    if (goal) wrap.append(goal);
-    wrap.append(this.hoardCard());
-    let teaser = false;
-    for (const b of BUILDING_ORDER) {
-      if (b === 'hoard') continue;
-      if (S.b[b].built) wrap.append(this.unitCard(b));
-      else if (E.isUnlocked(S, b)) wrap.append(this.buildCard(b));
-      else if (!teaser) {
-        teaser = true;
-        wrap.append(h('div', { class: 'card locked' }, h('div', { class: 'card-title' }, `??? · ${BUILDINGS[b].name}`), h('p', { class: 'muted' }, E.unlockText(b))));
-      }
+    if (S.thaw >= MAX_THAW || S.ended) wrap.append(this.sunspireCard());
+
+    const list = this.villageList();
+    const ids = list.map((x) => x.b);
+    if (!ids.includes(this.vsel)) this.vsel = 'hoard';
+    const pick = h('div', { class: 'bpick', role: 'tablist', 'aria-label': 'Buildings', onkeydown: (e) => this.pickKey(e, ids) });
+    for (const { b, kind } of list) {
+      const def = BUILDINGS[b];
+      const sel = b === this.vsel;
+      const sub = h('span', { class: 'bc-sub' });
+      const name = b === 'hoard' ? 'Hoard' : kind === 'locked' ? '???' : `${def.unit}s`;
+      const chip = h('button', {
+        class: `bchip ${kind}${sel ? ' active' : ''}`, type: 'button', role: 'tab', id: `bchip-${b}`, 'data-b': b,
+        'aria-selected': sel ? 'true' : 'false', 'aria-controls': 'bview', tabindex: sel ? '0' : '-1',
+        title: kind === 'locked' ? E.unlockText(b) : def.name,
+        onclick: () => this.selectBuilding(b),
+      }, h('span', { class: 'bc-name' }, name), sub, h('span', { class: 'bc-dot', 'aria-hidden': 'true' }));
+      this.updaters.push(() => {
+        let t;
+        if (b === 'hoard') t = `${idleNubs(S)} idle`;
+        else if (kind === 'built') t = `×${S.b[b].count}`;
+        else if (kind === 'new') t = 'NEW';
+        else t = def.unlock?.thaw ? `Thaw ${def.unlock.thaw}` : 'Soon';
+        setText(sub, t);
+        const ready = kind !== 'locked' && this.readyIn(b);
+        if (chip._ready !== ready) {
+          chip._ready = ready;
+          chip.classList.toggle('has-ready', ready);
+          chip.setAttribute('aria-label', `${kind === 'locked' ? 'Locked building' : def.name}, ${t}${ready ? ', something to buy' : ''}`);
+        }
+      });
+      pick.append(chip);
     }
-    wrap.append(this.sunspireCard());
+    wrap.append(pick);
+
+    const kind = list.find((x) => x.b === this.vsel).kind;
+    const b = this.vsel;
+    let card;
+    if (b === 'hoard') card = this.hoardCard();
+    else if (kind === 'built') card = this.unitCard(b);
+    else if (kind === 'new') card = this.buildCard(b);
+    else card = h('div', { class: 'card locked', id: `card-${b}` }, h('div', { class: 'card-title' }, `??? · ${BUILDINGS[b].name}`), h('p', { class: 'muted' }, E.unlockText(b)));
+    wrap.append(h('div', { class: 'bview', id: 'bview', role: 'tabpanel', 'aria-labelledby': `bchip-${b}` }, card));
     return wrap;
   }
 
@@ -556,12 +637,12 @@ export class UI {
     for (const b of BUILDING_ORDER) {
       const def = BUILDINGS[b];
       if (b === 'hoard' || S.b[b].built || !E.isUnlocked(S, b)) continue;
-      return { text: `Build the ${def.name}`, sub: `${fmt(S.cinders)} / ${fmt(def.buildCost)}`, f: Math.min(1, S.cinders / Math.max(1, def.buildCost)) };
+      return { b, text: `Build the ${def.name}`, sub: `${fmt(S.cinders)} / ${fmt(def.buildCost)}`, f: Math.min(1, S.cinders / Math.max(1, def.buildCost)) };
     }
     for (const b of BUILDING_ORDER) {
       const u = BUILDINGS[b].unlock || {};
       if (u.lifetime && !E.isUnlocked(S, b)) {
-        return { text: `${BUILDINGS[b].name} unlocks at ${fmt(u.lifetime)} cinders earned`, sub: `${fmt(S.stats.lifetime)} / ${fmt(u.lifetime)}`, f: Math.min(1, S.stats.lifetime / u.lifetime) };
+        return { b, text: `${BUILDINGS[b].name} unlocks at ${fmt(u.lifetime)} cinders earned`, sub: `${fmt(S.stats.lifetime)} / ${fmt(u.lifetime)}`, f: Math.min(1, S.stats.lifetime / u.lifetime) };
       }
     }
     const goals = [];
@@ -578,26 +659,44 @@ export class UI {
       const away = t - S.thaw;
       return { text: `Thaw ${t} unlocks ${what}${away > 1 ? ` (${away} Thaws to go)` : ''}`, sub: `Warmth ${fmtPct(warm)}`, f: warm };
     }
-    return { text: 'Build the Sunspire', sub: `${fmt(S.cinders)} / ${fmt(SUNSPIRE_COST)}`, f: Math.min(1, S.cinders / SUNSPIRE_COST) };
+    return { b: 'sunspire', text: 'Build the Sunspire', sub: `${fmt(S.cinders)} / ${fmt(SUNSPIRE_COST)}`, f: Math.min(1, S.cinders / SUNSPIRE_COST) };
   }
 
-  goalLine() {
-    if (!this.nextGoal()) return null;
-    const text = h('span', { class: 'goal-text' });
-    const sub = h('span', { class: 'goal-sub' });
-    const fill = h('span', { class: 'goal-fill' });
-    this.updaters.push(() => {
-      const g = this.nextGoal();
-      if (!g) return;
-      setText(text, g.text);
-      setText(sub, g.sub);
-      const w = `${(g.f * 100).toFixed(1)}%`;
-      if (fill._w !== w) {
-        fill._w = w;
-        fill.style.width = w;
-      }
+  // The Next goal pill on the playfield. It shares the bottom slot with tutorial hints: a hint
+  // wins while one is showing; otherwise the goal is always there as a call to action.
+  buildGoal() {
+    const el = this.goalEl;
+    this.goalText = h('span', { class: 'goal-text' });
+    this.goalSub = h('span', { class: 'goal-sub' });
+    this.goalFill = h('span', { class: 'goal-fill' });
+    el.replaceChildren(h('span', { class: 'goal-label' }, 'Next'), this.goalText, this.goalSub, h('span', { class: 'goal-bar', 'aria-hidden': 'true' }, this.goalFill));
+    el.addEventListener('click', () => {
+      const b = this.goalTarget;
+      if (b === 'sunspire') this.focusBuilding('sunspire');
+      else if (b) this.focusBuilding(b);
     });
-    return h('div', { class: 'goal' }, h('span', { class: 'goal-label' }, 'Next goal'), sub, text, h('span', { class: 'goal-bar', 'aria-hidden': 'true' }, fill));
+  }
+
+  updateGoal() {
+    const g = this.nextGoal();
+    const show = !!g && !this.hint;
+    this.goalEl.hidden = !show;
+    if (!show) return;
+    setText(this.goalText, g.text);
+    setText(this.goalSub, g.sub);
+    const w = `${(g.f * 100).toFixed(1)}%`;
+    if (this.goalFill._w !== w) {
+      this.goalFill._w = w;
+      this.goalFill.style.width = w;
+    }
+    const target = g.b || null;
+    if (this.goalTarget !== target) {
+      this.goalTarget = target;
+      this.goalEl.classList.toggle('go', !!target);
+      this.goalEl.setAttribute('aria-disabled', target ? 'false' : 'true');
+      this.goalEl.tabIndex = target ? 0 : -1;
+      this.goalEl.title = target ? 'Show it in the Village' : '';
+    }
   }
 
   hoardCard() {
@@ -740,13 +839,13 @@ export class UI {
   sunspireCard() {
     const S = this.S;
     if (S.ended) {
-      return h('div', { class: 'card sunspire' }, h('div', { class: 'card-title' }, '☀ The Sunspire'), h('p', {}, 'The sun is back in the sky. You can keep playing as long as you like.'),
+      return h('div', { class: 'card sunspire', id: 'card-sunspire' }, h('div', { class: 'card-title' }, '☀ The Sunspire'), h('p', {}, 'The sun is back in the sky. You can keep playing as long as you like.'),
         h('button', { class: 'btn', onclick: () => this.showEnding() }, 'View ending again'));
     }
     if (S.thaw < MAX_THAW) {
       return h('div', { class: 'card locked' }, h('div', { class: 'card-title' }, '☀ The Sunspire'), h('p', { class: 'muted' }, `A tower to throw the Ember back into the sky. Requires Thaw ${MAX_THAW}.`));
     }
-    return h('div', { class: 'card sunspire' }, h('div', { class: 'card-title' }, '☀ The Sunspire'),
+    return h('div', { class: 'card sunspire', id: 'card-sunspire' }, h('div', { class: 'card-title' }, '☀ The Sunspire'),
       h('p', {}, 'Spring has come. Build the Sunspire and return the Ember to the sky.'),
       this.buyButton({
         label: 'Build the Sunspire',
@@ -1153,6 +1252,7 @@ export class UI {
 
   focusBuilding(b) {
     if (this.tab !== 'village') this.setTab('village');
+    if (b !== 'sunspire' && this.villageList().some((x) => x.b === b)) this.selectBuilding(b);
     const el = document.getElementById(`card-${b}`);
     if (el) {
       el.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
