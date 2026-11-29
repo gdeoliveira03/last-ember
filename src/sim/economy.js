@@ -1,0 +1,362 @@
+// Costs, requirements and purchase actions. Every action returns { ok, reason }.
+// Failed actions never mutate state.
+import {
+  BUILDINGS, BURROW_COST, START_BURROWS, MAX_BURROWS, HEARTH, MAX_THAW, SUNSPIRE_COST,
+  NUBS_PER_BURROW, PERKS, REKINDLE_MIN_THAW, starlightFor, UNIT_TYPES,
+} from '../config.js';
+import { idleNubs } from './stats.js';
+import { spawnUnit, initTransient } from './world.js';
+import { createState } from './state.js';
+
+const fail = (reason) => ({ ok: false, reason });
+const OK = { ok: true };
+
+export function upgradeDef(b, id) {
+  return BUILDINGS[b].upgrades.find((u) => u.id === id);
+}
+
+export function upgradeMax(S, def) {
+  const req = def.req || 0;
+  if (S.thaw < req) return 0;
+  const m = def.max[0] + def.max[1] * (S.thaw - req);
+  return Math.max(0, Math.min(def.maxAbs ?? Infinity, m));
+}
+
+export function upgradeCost(def, level) {
+  return Math.ceil(def.base * Math.pow(def.growth, level));
+}
+
+export function isUnlocked(S, b) {
+  const u = BUILDINGS[b].unlock || {};
+  if (u.thaw && S.thaw < u.thaw) return false;
+  if (u.lifetime && S.stats.lifetime < u.lifetime) return false;
+  return true;
+}
+
+export function unlockText(b) {
+  const u = BUILDINGS[b].unlock || {};
+  if (u.thaw) return `Unlocks at Thaw ${u.thaw}`;
+  if (u.lifetime) return `Unlocks after earning ${u.lifetime} cinders`;
+  return '';
+}
+
+export function hireCost(S, b, k = 0) {
+  const h = BUILDINGS[b].hire;
+  return Math.ceil(h.base * Math.pow(h.growth, S.b[b].count + k));
+}
+
+export function hireCostN(S, b, n) {
+  let c = 0;
+  for (let i = 0; i < n; i++) c += hireCost(S, b, i);
+  return c;
+}
+
+export function maxHires(S, b) {
+  const nubs = idleNubs(S);
+  let c = 0;
+  let n = 0;
+  while (n < nubs) {
+    const next = hireCost(S, b, n);
+    if (c + next > S.cinders) break;
+    c += next;
+    n++;
+  }
+  return n;
+}
+
+export function burrowCost(S, k = 0) {
+  return Math.ceil(BURROW_COST.base * Math.pow(BURROW_COST.growth, S.burrows - START_BURROWS + k));
+}
+
+export function burrowCostN(S, n) {
+  let c = 0;
+  for (let i = 0; i < n; i++) c += burrowCost(S, i);
+  return c;
+}
+
+export function maxBurrows(S) {
+  let c = 0;
+  let n = 0;
+  while (S.burrows + n < MAX_BURROWS) {
+    const next = burrowCost(S, n);
+    if (c + next > S.cinders) break;
+    c += next;
+    n++;
+  }
+  return n;
+}
+
+function spend(S, amount) {
+  S.cinders -= amount;
+  if (S.cinders < 0) S.cinders = 0; // float safety; checks guarantee amount <= cinders
+  S.stats.spent += amount;
+  S.stats.purchases++;
+  S.stats.lastPurchaseAt = S.stats.playTime;
+  S._dirty = true;
+}
+
+export function checkBuild(S, b) {
+  const B = S.b[b];
+  if (!BUILDINGS[b]) return fail('Unknown building');
+  if (B.built) return fail('Already built');
+  if (!isUnlocked(S, b)) return fail(unlockText(b));
+  const cost = BUILDINGS[b].buildCost;
+  if (S.cinders < cost) return fail('Not enough cinders');
+  return OK;
+}
+
+export function build(S, b) {
+  const r = checkBuild(S, b);
+  if (!r.ok) return r;
+  spend(S, BUILDINGS[b].buildCost);
+  S.b[b].built = true;
+  S.events.push({ type: 'build', b });
+  return OK;
+}
+
+export function checkHire(S, b, n = 1) {
+  const def = BUILDINGS[b];
+  if (!def || !def.hire) return fail('Nothing to hire');
+  if (!S.b[b].built) return fail('Not built');
+  if (n < 1) return fail('Nothing to hire');
+  if (idleNubs(S) < n) return fail(n === 1 ? 'Need an idle Nub — build a Burrow' : `Need ${n} idle Nubs`);
+  if (S.cinders < hireCostN(S, b, n)) return fail('Not enough cinders');
+  return OK;
+}
+
+export function hire(S, b, n = 1) {
+  const r = checkHire(S, b, n);
+  if (!r.ok) return r;
+  spend(S, hireCostN(S, b, n));
+  S.b[b].count += n;
+  for (let i = 0; i < n; i++) spawnUnit(S, b);
+  S.events.push({ type: 'hire', b, n });
+  return OK;
+}
+
+export function checkUpgrade(S, b, id) {
+  const def = upgradeDef(b, id);
+  if (!def) return fail('Unknown upgrade');
+  if (!S.b[b].built) return fail('Not built');
+  const level = S.b[b].up[id] || 0;
+  const max = upgradeMax(S, def);
+  if (def.req && S.thaw < def.req) return fail(`Needs Thaw ${def.req}`);
+  if (level >= max) {
+    if ((def.maxAbs ?? Infinity) <= level || S.thaw >= MAX_THAW || def.max[1] === 0) return fail('Max level');
+    return fail('Max level (next Thaw raises it)');
+  }
+  if (S.cinders < upgradeCost(def, level)) return fail('Not enough cinders');
+  return OK;
+}
+
+export function buyUpgrade(S, b, id) {
+  const r = checkUpgrade(S, b, id);
+  if (!r.ok) return r;
+  const def = upgradeDef(b, id);
+  const level = S.b[b].up[id] || 0;
+  spend(S, upgradeCost(def, level));
+  S.b[b].up[id] = level + 1;
+  S.events.push({ type: 'upgrade', b, id });
+  return OK;
+}
+
+export function checkBurrow(S, n = 1) {
+  if (n < 1) return fail('Nothing to build');
+  if (S.burrows + n > MAX_BURROWS) return fail('The hillside is full');
+  if (S.cinders < burrowCostN(S, n)) return fail('Not enough cinders');
+  return OK;
+}
+
+export function buildBurrow(S, n = 1) {
+  const r = checkBurrow(S, n);
+  if (!r.ok) return r;
+  spend(S, burrowCostN(S, n));
+  S.burrows += n;
+  S.events.push({ type: 'burrow', n: n * NUBS_PER_BURROW });
+  return OK;
+}
+
+export function hearthDef(id) {
+  return HEARTH.find((h) => h.id === id);
+}
+
+export function checkHearth(S, id) {
+  const def = hearthDef(id);
+  if (!def) return fail('Unknown');
+  if (S.thaw < 1) return fail('Unlocks at Thaw 1');
+  if (S.hearth[id]) return fail('Owned');
+  if (S.heartcoals < def.cost) return fail('Not enough Heartcoals');
+  return OK;
+}
+
+export function buyHearth(S, id) {
+  const r = checkHearth(S, id);
+  if (!r.ok) return r;
+  S.heartcoals -= hearthDef(id).cost;
+  S.hearth[id] = true;
+  if (!S.meta.hearthMemory.includes(id)) S.meta.hearthMemory.push(id);
+  S._dirty = true;
+  S.events.push({ type: 'hearth', id });
+  return OK;
+}
+
+export function respecHearth(S) {
+  let refund = 0;
+  for (const id of Object.keys(S.hearth)) {
+    if (S.hearth[id]) refund += hearthDef(id)?.cost ?? 0;
+  }
+  if (refund === 0) return fail('Nothing to refund');
+  S.hearth = {};
+  S.heartcoals += refund;
+  S.meta.hearthMemory = [];
+  S._dirty = true;
+  S.events.push({ type: 'respec' });
+  return OK;
+}
+
+export function setForeman(S, frac) {
+  if (!(S.b.haul.up.foreman > 0)) return fail("Requires Foreman's Whistle");
+  if (!Number.isFinite(frac)) return fail('Invalid');
+  S.foreman = Math.max(0, Math.min(0.95, frac));
+  return OK;
+}
+
+export function setRest(S, rest) {
+  S.haulRest = !!rest;
+  return OK;
+}
+
+export function checkSunspire(S) {
+  if (S.ended) return fail('Already built');
+  if (S.thaw < MAX_THAW) return fail(`Requires Thaw ${MAX_THAW}`);
+  if (S.cinders < SUNSPIRE_COST) return fail('Not enough cinders');
+  return OK;
+}
+
+export function buildSunspire(S) {
+  const r = checkSunspire(S);
+  if (!r.ok) return r;
+  spend(S, SUNSPIRE_COST);
+  S.ended = { playTime: S.stats.playTime, simTime: S.time };
+  S.events.push({ type: 'finale' });
+  return OK;
+}
+
+// ---------------------------------------------------------------- constellation (permanent perks)
+export function perkDef(id) {
+  return PERKS.find((p) => p.id === id);
+}
+
+export function perkCost(def, level) {
+  return Math.ceil(def.cost[0] * Math.pow(def.cost[1], level));
+}
+
+export function perkVisible(S, def) {
+  return !def.req || S.meta.bestThaw >= (def.req.best || 0);
+}
+
+export function checkPerk(S, id) {
+  const def = perkDef(id);
+  if (!def) return fail('Unknown');
+  const lv = S.meta.perks[id] || 0;
+  if (lv >= def.max) return fail('Max level');
+  if (!perkVisible(S, def)) return fail(`Reach Thaw ${def.req.best} first`);
+  if (S.meta.starlight < perkCost(def, lv)) return fail('Not enough Starlight');
+  return OK;
+}
+
+export function buyPerk(S, id) {
+  const r = checkPerk(S, id);
+  if (!r.ok) return r;
+  const def = perkDef(id);
+  const lv = S.meta.perks[id] || 0;
+  S.meta.starlight -= perkCost(def, lv);
+  S.meta.perks[id] = lv + 1;
+  S._dirty = true;
+  S.events.push({ type: 'perk', id });
+  return OK;
+}
+
+export function setAuto(S, key, b, on) {
+  const a = S.meta.auto;
+  if (key === 'hire' || key === 'up') {
+    if (!BUILDINGS[b]) return fail('Unknown building');
+    if (on) delete a[key][b];
+    else a[key][b] = false;
+  } else if (key in a) {
+    a[key] = !!on;
+  } else return fail('Unknown');
+  return OK;
+}
+
+export function autoOn(S, key, b) {
+  return b ? S.meta.auto[key][b] !== false : !!S.meta.auto[key];
+}
+
+// ---------------------------------------------------------------- rekindle (prestige)
+export function rekindleGain(S) {
+  return starlightFor(S.thaw);
+}
+
+export function checkRekindle(S) {
+  if (S.ended) return fail('The sun is already rising');
+  if (S.thaw < REKINDLE_MIN_THAW) return fail(`Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle`);
+  return OK;
+}
+
+/**
+ * Resets the run (cinders, units, burrows, upgrades, buildings, thaw, heap, Hearth) and
+ * grants Starlight. Meta-progression, global stats, settings and hints are kept.
+ * Mutates S in place so UI references stay valid.
+ */
+export function rekindle(S) {
+  const r = checkRekindle(S);
+  if (!r.ok) return r;
+  const gain = rekindleGain(S);
+  const meta = S.meta;
+  meta.starlight += gain;
+  meta.starlightEarned += gain;
+  meta.runs += 1;
+  meta.rekindles.push(S.stats.playTime);
+  const keep = {
+    meta, stats: S.stats, settings: S.settings, hints: S.hints, seed: S.seed, rng: S.rng,
+    time: S.time, savedAt: S.savedAt, rate: { t: 0, win: 0, winW: 0, cps: 0, wps: 0, n: 0 },
+  };
+  const builtBefore = {};
+  for (const b of Object.keys(S.b)) builtBefore[b] = S.b[b].built;
+
+  const fresh = createState(S.seed);
+  for (const k of Object.keys(S)) delete S[k];
+  Object.assign(S, fresh, keep);
+  S.runStart = S.stats.playTime;
+  applyRunStartPerks(S, builtBefore);
+  initTransient(S);
+  S.events.push({ type: 'rekindle', gain });
+  return { ok: true, gain };
+}
+
+function applyRunStartPerks(S, builtBefore) {
+  const P = S.meta.perks;
+  S.burrows += 5 * (P.startnubs || 0);
+  if (P.keepbuild) {
+    for (const b of Object.keys(S.b)) if (builtBefore[b]) S.b[b].built = true;
+  }
+  const head = Math.min(P.headstart || 0, MAX_THAW - 1);
+  S.thaw = head;
+  S.heartcoals = head + (P.heart || 0);
+  S.heartcoalsEarned = S.heartcoals;
+  if (head > 0) {
+    // Buildings unlocked by the skipped thaws are free to build as usual.
+  }
+  S._dirty = true;
+}
+
+/** Hearth Keeper: re-buy remembered Hearth upgrades in order while Heartcoals allow. */
+export function autoHearth(S) {
+  if (!S.meta.perks.autohearth || !S.meta.auto.hearth) return;
+  for (const id of S.meta.hearthMemory) {
+    if (!S.hearth[id] && checkHearth(S, id).ok) buyHearth(S, id);
+  }
+}
+
+export { UNIT_TYPES };

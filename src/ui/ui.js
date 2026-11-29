@@ -1,0 +1,783 @@
+// DOM user interface. Builds each tab once per "structure signature" and updates the
+// dynamic bits (text, disabled state) at ~8 Hz.
+import {
+  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW,
+  BUFFS, NUBS_PER_BURROW, thawThreshold, UNIT_TYPES,
+} from '../config.js';
+import * as E from '../sim/economy.js';
+import { computeStats, getStats, idleNubs, totalNubs, kin } from '../sim/stats.js';
+import { heapFill, collectorsWorking } from '../sim/world.js';
+import { fmt, fmtInt, fmtPct, fmtTime, fmtClock, setNumberMode } from './format.js';
+
+// ------------------------------------------------------------------ tiny DOM helper
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'html') el.innerHTML = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+function setText(el, txt) {
+  if (el._t !== txt) {
+    el._t = txt;
+    el.textContent = txt;
+  }
+}
+
+// What each upgrade changes, for "current → next" display.
+const EFFECT = {
+  stick: ['pokeDmg', (v) => `${fmt(v)} dmg`],
+  pit: ['heapCap', (v) => `${fmt(v)} cap`],
+  polish: ['valuePerPiece', (v) => `×${fmt(v)}`],
+  heads: ['bonkDmg', (v) => `${fmt(v)} dmg`],
+  legs: ['bonkSpeed', (v) => `${fmt(v)} px/s`],
+  double: ['bonkDouble', (v) => fmtPct(v)],
+  baskets: ['haulCap', (v) => `${fmt(v)} carry`],
+  feet: ['haulSpeed', (v) => `${fmt(v)} px/s`],
+  sleds: ['sledMult', (v) => `×${v.toFixed(1)}`],
+  packed: ['slingDmg', (v) => `${fmt(v)} dmg`],
+  arm: ['slingInterval', (v) => `${v.toFixed(2)}s`],
+  freeze: ['chillPerHit', (v) => `${v} chill`],
+  lungs: ['heatPerPuffer', (v) => `${v.toFixed(2)} heat/s`],
+  insul: ['heatDecay', (v) => `${(v * 100).toFixed(1)}%/s decay`],
+  sear: ['crackMult', (v) => `×${v.toFixed(1)}`],
+  scoop: ['kiteCap', (v) => `${fmt(v)} carry`],
+  frames: ['kiteSpill', (v) => `${fmtPct(v)} spill`],
+  tail: ['kiteSpeed', (v) => `${fmt(v)} px/s`],
+  claws: ['digRate', (v) => `${fmt(v)}/s`],
+  hotrock: ['heatFromDiggers', (v) => `+${v.toFixed(1)} heat/s`],
+  heavy: ['boulderDmg', (v) => `${fmt(v)} dmg`],
+  downhill: ['boulderSpeed', (v) => `${fmt(v)} px/s`],
+  bright: ['wispCap', (v) => `${fmt(v)} per catch`],
+  fresh: ['wispFresh', (v) => `×${v.toFixed(1)} value`],
+};
+
+const UNIT_LINE = {
+  bonk: (st) => `${fmt(st.bonkDmg)} dmg per bonk`,
+  haul: (st) => `carries ${fmt(st.haulCap)} at ${fmt(st.haulSpeed)} px/s`,
+  sling: (st) => `${fmt(st.slingDmg)} dmg per snowball, every ${st.slingInterval.toFixed(1)}s`,
+  bellows: (st) => `+${st.heatPerPuffer.toFixed(2)} Heat/s each`,
+  kite: (st) => `carries ${fmt(st.kiteCap)}, spills ${fmtPct(st.kiteSpill)}`,
+  dig: (st) => `digs ${fmt(st.digRate)}/s`,
+  boulder: (st) => `${fmt(st.boulderDmg)} dmg per boulder`,
+  wisp: (st) => `${fmt(st.wispCap)} per catch, ${st.wispRate.toFixed(1)} catches/s`,
+};
+
+function effectPair(S, b, id) {
+  const e = EFFECT[id];
+  if (!e) return null;
+  const cur = getStats(S)[e[0]];
+  const lv = S.b[b].up[id] || 0;
+  S.b[b].up[id] = lv + 1;
+  const next = computeStats(S)[e[0]];
+  if (lv) S.b[b].up[id] = lv;
+  else delete S.b[b].up[id];
+  return `${e[1](cur)} → ${e[1](next)}`;
+}
+
+// ------------------------------------------------------------------ hints
+const HINTS = [
+  { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || S.meta.perks.autopoke },
+  { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
+  { id: 'hire', text: 'Hire a Bonker in the Bonk Den (Village tab) to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
+  { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow in the Hoard card: each one houses 2 Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
+  { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
+  { id: 'overflow', text: 'The heap is full: new cinders smoulder away. Hire collectors or dig a Deeper Pit.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
+  { id: 'thaw1', text: 'Thaw! New cinders are worth ×3, and you earned a Heartcoal. Spend it in the Hearth tab.', when: (S) => S.thaw >= 1, done: (S, t) => Object.keys(S.hearth).length > 0 || t > 20 },
+  { id: 'sunmote', text: 'A golden Sunmote! Click it before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
+  { id: 'rekindle', text: 'The stars are watching. Rekindle in the Stars tab: start over, keeping permanent Starlight upgrades and automation.', when: (S) => S.meta.bestThaw >= REKINDLE_MIN_THAW, done: (S, t) => S.meta.runs > 1 || t > 25 },
+  { id: 'foreman', text: "Foreman's Whistle: set a heap % in the Hoard card. Collectors wait until the heap is that full, so more burns into Warmth.", when: (S) => S.b.haul.up.foreman > 0, done: (S, t) => t > 18 },
+];
+
+// ------------------------------------------------------------------ UI
+export class UI {
+  constructor(S, opts) {
+    this.S = S;
+    this.o = opts; // { save, exportSave, importSave, reset, audio, renderer, onSettings }
+    this.tab = 'village';
+    this.buyN = 1;
+    this.sig = '';
+    this.updaters = [];
+    this.hint = null;
+    this.hintT = 0;
+    this.lastThaw = S.thaw;
+  }
+
+  get st() {
+    return getStats(this.S);
+  }
+
+  mount() {
+    this.hud = document.getElementById('hud');
+    this.panel = document.getElementById('panel');
+    this.toasts = document.getElementById('toasts');
+    this.hintEl = document.getElementById('hint');
+    this.modalRoot = document.getElementById('modal-root');
+    this.buildHud();
+    this.tabsEl = h('nav', { class: 'tabs', role: 'tablist' });
+    this.body = h('div', { class: 'tab-body' });
+    this.panel.append(this.tabsEl, this.body);
+    setNumberMode(this.S.settings.numbers);
+    this.update(true);
+  }
+
+  // -------------------------------------------------------------- HUD
+  buildHud() {
+    const el = {};
+    el.cinders = h('div', { class: 'hud-cinders' });
+    el.cps = h('div', { class: 'hud-cps' });
+    el.thawName = h('div', { class: 'hud-label' });
+    el.warmFill = h('div', { class: 'bar-fill warm' });
+    el.warmText = h('div', { class: 'bar-text' });
+    el.heapFill = h('div', { class: 'bar-fill heap' });
+    el.heapText = h('div', { class: 'bar-text' });
+    el.chips = h('div', { class: 'chips' });
+    el.heat = h('span', { class: 'chip heat', title: 'Heat: more sparks per hit, faster burning; ≥40 enables Thermal Cracks' });
+    el.chill = h('span', { class: 'chip chill', title: 'Chill: each stack makes bonks +8% stronger' });
+    el.nubs = h('span', { class: 'chip nubs', title: 'Idle Nubs / total Nubs' });
+    el.coals = h('span', { class: 'chip coal', title: 'Heartcoals (spend in the Hearth)' });
+    el.star = h('span', { class: 'chip star', title: 'Starlight (spend in the Stars tab)' });
+    el.buffs = h('div', { class: 'buffs' });
+    el.rek = h('button', { class: 'btn small rekindle-quick', onclick: () => this.confirmRekindle() });
+    el.chips.append(el.nubs, el.heat, el.chill, el.coals, el.star);
+    this.hud.append(
+      h('div', { class: 'hud-left' }, el.cinders, el.cps, el.chips),
+      h('div', { class: 'hud-mid' },
+        el.thawName,
+        h('div', { class: 'bar', title: 'Warmth: fills as cinders burn on the heap. When full, the ground Thaws.' }, el.warmFill, el.warmText),
+        h('div', { class: 'bar', title: 'Heap fill. When full, new cinders are lost.' }, el.heapFill, el.heapText)),
+      h('div', { class: 'hud-right' }, el.buffs, el.rek),
+    );
+    this.hudEl = el;
+  }
+
+  updateHud() {
+    const S = this.S;
+    const st = this.st;
+    const el = this.hudEl;
+    setText(el.cinders, `${fmt(S.cinders)} cinders`);
+    setText(el.cps, `+${fmt(S.rate.cps)}/s`);
+    const th = S.thaw;
+    setText(el.thawName, th >= MAX_THAW ? `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]}` : `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]} → ${THAW_NAMES[th + 1]}`);
+    if (th < MAX_THAW) {
+      const need = thawThreshold(th);
+      const f = Math.min(1, S.warmth / need);
+      el.warmFill.style.width = `${(f * 100).toFixed(2)}%`;
+      const eta = S.rate.wps > 0 ? (need - S.warmth) / S.rate.wps : Infinity;
+      setText(el.warmText, `Warmth ${fmtPct(f, 1)}${Number.isFinite(eta) && eta < 360000 ? ` · ~${fmtTime(eta)}` : ''}`);
+    } else {
+      el.warmFill.style.width = '100%';
+      setText(el.warmText, S.ended ? 'Spring has come' : 'Spring! Build the Sunspire');
+    }
+    const fill = heapFill(S);
+    el.heapFill.style.width = `${(fill * 100).toFixed(1)}%`;
+    const overflowing = S.time - S.lastOverflow < 1;
+    el.heapFill.classList.toggle('over', overflowing);
+    let status = '';
+    if (overflowing) status = ' · FULL, overflowing!';
+    else if (!collectorsWorking(S, st)) status = S.haulRest ? ' · collectors resting' : ` · collectors waiting for ${fmtPct(S.foreman)}`;
+    setText(el.heapText, `Heap ${fmtPct(fill)}${status}`);
+    setText(el.nubs, `🐾 ${idleNubs(S)}/${totalNubs(S)}`);
+    el.heat.hidden = !(S.b.bellows.built || S.heat > 0.5);
+    setText(el.heat, `🔥 ${S.heat.toFixed(0)}`);
+    el.chill.hidden = !(S.b.sling.count > 0);
+    setText(el.chill, `❄ ${S.chill.toFixed(1)}`);
+    el.coals.hidden = S.heartcoalsEarned === 0;
+    setText(el.coals, `♦ ${S.heartcoals}`);
+    el.star.hidden = S.meta.starlightEarned === 0;
+    setText(el.star, `✦ ${fmtInt(S.meta.starlight)}`);
+    const bt = S.buffs.map((b) => `${BUFFS[b.id].name} ${Math.ceil(b.t)}s`).join('  ');
+    setText(el.buffs, bt);
+    const can = E.checkRekindle(S).ok;
+    el.rek.hidden = !can;
+    if (can) setText(el.rek, `✦ Rekindle +${E.rekindleGain(S)}`);
+  }
+
+  // -------------------------------------------------------------- tabs
+  visibleTabs() {
+    const S = this.S;
+    const t = [['village', 'Village']];
+    if (S.thaw >= 1 || S.heartcoalsEarned > 0) t.push(['hearth', 'Hearth']);
+    if (S.meta.bestThaw >= REKINDLE_MIN_THAW || S.meta.starlightEarned > 0) t.push(['stars', 'Stars']);
+    t.push(['stats', 'Stats'], ['options', 'Options']);
+    return t;
+  }
+
+  signature() {
+    const S = this.S;
+    const parts = [this.tab, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
+    for (const b of BUILDING_ORDER) parts.push(S.b[b].built ? 1 : 0, E.isUnlocked(S, b) ? 1 : 0);
+    parts.push(S.b.haul.up.foreman ? 1 : 0, this.visibleTabs().length, S.settings.numbers);
+    return parts.join('|');
+  }
+
+  setTab(t) {
+    this.tab = t;
+    this.S.hints[`seen_${t}`] = true;
+    this.sig = '';
+    this.update(true);
+    this.body.scrollTop = 0;
+  }
+
+  rebuild() {
+    const S = this.S;
+    this.updaters = [];
+    // tabs
+    this.tabsEl.replaceChildren(
+      ...this.visibleTabs().map(([id, label]) =>
+        h('button', {
+          class: `tab${this.tab === id ? ' active' : ''}${(id === 'hearth' || id === 'stars') && !S.hints[`seen_${id}`] && this.tab !== id ? ' fresh' : ''}`,
+          role: 'tab', 'aria-selected': this.tab === id ? 'true' : 'false', onclick: () => this.setTab(id),
+        }, label)),
+    );
+    if (!this.visibleTabs().some(([id]) => id === this.tab)) this.tab = 'village';
+    const body = this[`tab_${this.tab}`]();
+    this.body.replaceChildren(body);
+  }
+
+  update(force = false) {
+    const S = this.S;
+    if (S.settings.numbers) setNumberMode(S.settings.numbers);
+    const sig = this.signature();
+    if (force || sig !== this.sig) {
+      this.sig = sig;
+      this.rebuild();
+    }
+    this.updateHud();
+    for (const u of this.updaters) u();
+    this.updateHint();
+  }
+
+  // a buy button with live cost/state
+  buyButton({ label, cost, check, onBuy, extra }) {
+    const name = h('span', { class: 'b-name' });
+    const costEl = h('span', { class: 'b-cost' });
+    const why = h('span', { class: 'b-why' });
+    const ex = h('span', { class: 'b-extra' });
+    const btn = h('button', { class: 'buy', onclick: () => {
+      const r = onBuy();
+      if (r && !r.ok) this.o.audio.error();
+      this.update();
+    } }, h('span', { class: 'b-top' }, name, costEl), ex, why);
+    this.updaters.push(() => {
+      setText(name, typeof label === 'function' ? label() : label);
+      const c = cost();
+      setText(costEl, c == null ? '' : c);
+      const r = check();
+      btn.disabled = !r.ok;
+      btn.classList.toggle('affordable', r.ok);
+      setText(why, r.ok ? '' : r.reason);
+      setText(ex, extra ? extra() : '');
+    });
+    return btn;
+  }
+
+  toggle(label, get, set, title) {
+    const input = h('input', { type: 'checkbox' });
+    input.addEventListener('change', () => {
+      set(input.checked);
+      this.update();
+    });
+    this.updaters.push(() => {
+      if (input.checked !== !!get()) input.checked = !!get();
+    });
+    return h('label', { class: 'toggle', title }, input, h('span', {}, label));
+  }
+
+  // -------------------------------------------------------------- village
+  tab_village() {
+    const S = this.S;
+    const wrap = h('div', { class: 'village' });
+    const modes = [1, 10, 'max'];
+    wrap.append(h('div', { class: 'buy-mode' }, h('span', {}, 'Buy'),
+      ...modes.map((m) => h('button', { class: `chipbtn${this.buyN === m ? ' active' : ''}`, onclick: () => { this.buyN = m; this.update(); } }, m === 'max' ? 'Max' : `×${m}`))));
+    wrap.append(this.hoardCard());
+    let teaser = false;
+    for (const b of BUILDING_ORDER) {
+      if (b === 'hoard') continue;
+      if (S.b[b].built) wrap.append(this.unitCard(b));
+      else if (E.isUnlocked(S, b)) wrap.append(this.buildCard(b));
+      else if (!teaser) {
+        teaser = true;
+        wrap.append(h('div', { class: 'card locked' }, h('div', { class: 'card-title' }, `??? · ${BUILDINGS[b].name}`), h('p', { class: 'muted' }, E.unlockText(b))));
+      }
+    }
+    wrap.append(this.sunspireCard());
+    return wrap;
+  }
+
+  hoardCard() {
+    const S = this.S;
+    const card = h('div', { class: 'card', id: 'card-hoard' });
+    const title = h('div', { class: 'card-title' }, h('span', {}, 'Hoard & Burrows'));
+    const info = h('p', { class: 'muted' });
+    this.updaters.push(() => setText(info, `${S.burrows} Burrows house ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: +${fmtPct(this.st.huddle - 1)} to all Nub work. Cinder value ×${fmt(this.st.valuePerPiece)}.`));
+    card.append(title, info);
+    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : this.buyN);
+    card.append(this.buyButton({
+      label: () => `Dig Burrow${n() > 1 ? ` ×${n()}` : ''} (+${NUBS_PER_BURROW * n()} Nubs)`,
+      cost: () => `${fmt(E.burrowCostN(S, n()))}`,
+      check: () => E.checkBurrow(S, n()),
+      onBuy: () => E.buildBurrow(S, n()),
+    }));
+    for (const u of BUILDINGS.hoard.upgrades) card.append(this.upgradeRow('hoard', u));
+    // collector controls
+    const ctl = h('div', { class: 'controls' });
+    ctl.append(this.toggle('Rest all collectors', () => S.haulRest, (v) => E.setRest(S, v), 'Collectors finish their trip, then wait. Everything left on the heap burns into Warmth.'));
+    if (S.b.haul.up.foreman) {
+      const lab = h('span', { class: 'muted' });
+      const range = h('input', { type: 'range', min: '0', max: '95', step: '5', 'aria-label': 'Foreman heap threshold' });
+      range.addEventListener('input', () => {
+        E.setForeman(S, Number(range.value) / 100);
+        this.update();
+      });
+      this.updaters.push(() => {
+        if (document.activeElement !== range) range.value = String(Math.round(S.foreman * 100));
+        setText(lab, S.foreman > 0 ? `Foreman: collectors work only while heap ≥ ${fmtPct(S.foreman)}` : 'Foreman: off (collectors always work)');
+      });
+      ctl.append(h('div', { class: 'foreman' }, lab, range));
+    }
+    if (S.meta.perks.autoburrow) ctl.append(this.toggle('Auto-dig Burrows', () => E.autoOn(S, 'burrow'), (v) => E.setAuto(S, 'burrow', null, v)));
+    if (S.meta.perks.autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
+    card.append(ctl);
+    return card;
+  }
+
+  upgradeRow(b, u) {
+    const S = this.S;
+    return this.buyButton({
+      label: () => {
+        const lv = S.b[b].up[u.id] || 0;
+        const max = E.upgradeMax(S, u);
+        return `${u.name}  ${lv}/${max > 0 ? max : '—'}`;
+      },
+      cost: () => {
+        const lv = S.b[b].up[u.id] || 0;
+        return lv >= E.upgradeMax(S, u) ? '' : fmt(E.upgradeCost(u, lv));
+      },
+      check: () => E.checkUpgrade(S, b, u.id),
+      onBuy: () => E.buyUpgrade(S, b, u.id),
+      extra: () => {
+        const pair = S.b[b].built && E.upgradeMax(S, u) > (S.b[b].up[u.id] || 0) ? effectPair(S, b, u.id) : null;
+        return pair ? `${u.desc}  ${pair}` : u.desc;
+      },
+    });
+  }
+
+  buildCard(b) {
+    const S = this.S;
+    const def = BUILDINGS[b];
+    return h('div', { class: 'card new', id: `card-${b}` },
+      h('div', { class: 'card-title' }, def.name),
+      h('p', { class: 'muted' }, def.desc),
+      this.buyButton({
+        label: `Build ${def.name}`,
+        cost: () => fmt(def.buildCost),
+        check: () => E.checkBuild(S, b),
+        onBuy: () => E.build(S, b),
+      }));
+  }
+
+  unitCard(b) {
+    const S = this.S;
+    const def = BUILDINGS[b];
+    const card = h('div', { class: 'card', id: `card-${b}` });
+    const count = h('span', { class: 'count' });
+    const line = h('p', { class: 'unit-line' });
+    this.updaters.push(() => {
+      setText(count, `×${S.b[b].count}`);
+      setText(line, `Each ${def.unit}: ${UNIT_LINE[b](this.st)}`);
+    });
+    card.append(h('div', { class: 'card-title' }, h('span', {}, def.name), count), h('p', { class: 'muted' }, def.desc), line);
+    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxHires(S, b)) : this.buyN);
+    card.append(this.buyButton({
+      label: () => `Hire ${def.unit}${n() > 1 ? ` ×${n()}` : ''}`,
+      cost: () => `${fmt(E.hireCostN(S, b, n()))} + ${n()} Nub${n() > 1 ? 's' : ''}`,
+      check: () => E.checkHire(S, b, n()),
+      onBuy: () => E.hire(S, b, n()),
+    }));
+    for (const u of def.upgrades) card.append(this.upgradeRow(b, u));
+    if (def.kinship) {
+      const kl = h('ul', { class: 'kinship' });
+      for (const m of def.kinship) {
+        const li = h('li');
+        this.updaters.push(() => {
+          const ok = kin(S, m.id);
+          li.classList.toggle('ok', ok);
+          setText(li, `${ok ? '✓' : `${Math.min(S.b[b].count, m.n)}/${m.n}`}  ${m.desc}`);
+        });
+        kl.append(li);
+      }
+      card.append(h('div', { class: 'kin-title' }, 'Kinship'), kl);
+    }
+    const autos = h('div', { class: 'controls' });
+    if (S.meta.perks.autohire) autos.append(this.toggle('Auto-hire', () => E.autoOn(S, 'hire', b), (v) => E.setAuto(S, 'hire', b, v)));
+    if (S.meta.perks.autoup) autos.append(this.toggle('Auto-upgrade', () => E.autoOn(S, 'up', b), (v) => E.setAuto(S, 'up', b, v)));
+    if (autos.childNodes.length) card.append(autos);
+    return card;
+  }
+
+  sunspireCard() {
+    const S = this.S;
+    if (S.ended) {
+      return h('div', { class: 'card sunspire' }, h('div', { class: 'card-title' }, '☀ The Sunspire'), h('p', {}, 'The sun is back in the sky. You can keep playing as long as you like.'),
+        h('button', { class: 'btn', onclick: () => this.showEnding() }, 'View ending again'));
+    }
+    if (S.thaw < MAX_THAW) {
+      return h('div', { class: 'card locked' }, h('div', { class: 'card-title' }, '☀ The Sunspire'), h('p', { class: 'muted' }, `A tower to throw the Ember back into the sky. Requires Thaw ${MAX_THAW}.`));
+    }
+    return h('div', { class: 'card sunspire' }, h('div', { class: 'card-title' }, '☀ The Sunspire'),
+      h('p', {}, 'Spring has come. Build the Sunspire and return the Ember to the sky.'),
+      this.buyButton({
+        label: 'Build the Sunspire',
+        cost: () => fmt(SUNSPIRE_COST),
+        check: () => E.checkSunspire(S),
+        onBuy: () => E.buildSunspire(S),
+      }));
+  }
+
+  // -------------------------------------------------------------- hearth
+  tab_hearth() {
+    const S = this.S;
+    const wrap = h('div', { class: 'hearth' });
+    const top = h('p', { class: 'muted' });
+    this.updaters.push(() => setText(top, `Heartcoals: ${S.heartcoals} unspent (${S.heartcoalsEarned} earned this run, +1 per Thaw). Respec is free at any time.`));
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '♦ The Hearth'), top,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => { E.respecHearth(S); this.update(); } }, 'Respec (refund all)'),
+        S.meta.perks.autohearth ? this.toggle('Hearth Keeper (auto re-buy)', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)) : null)));
+    const grid = h('div', { class: 'grid' });
+    for (const def of HEARTH) {
+      const b = this.buyButton({
+        label: () => `${S.hearth[def.id] ? '✓ ' : ''}${def.name}`,
+        cost: () => (S.hearth[def.id] ? 'owned' : `${def.cost} ♦`),
+        check: () => E.checkHearth(S, def.id),
+        onBuy: () => E.buyHearth(S, def.id),
+        extra: () => def.desc,
+      });
+      this.updaters.push(() => b.classList.toggle('owned', !!S.hearth[def.id]));
+      grid.append(b);
+    }
+    wrap.append(grid);
+    return wrap;
+  }
+
+  // -------------------------------------------------------------- stars (prestige)
+  tab_stars() {
+    const S = this.S;
+    const wrap = h('div', { class: 'stars' });
+    const info = h('p');
+    const btn = h('button', { class: 'btn primary', onclick: () => this.confirmRekindle() });
+    this.updaters.push(() => {
+      const ok = E.checkRekindle(S);
+      btn.disabled = !ok.ok;
+      setText(btn, ok.ok ? `Rekindle now: +${E.rekindleGain(S)} ✦` : ok.reason);
+      const next = S.thaw < REKINDLE_MIN_THAW
+        ? ` Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle (worth +${E.rekindleGain({ thaw: REKINDLE_MIN_THAW })} ✦).`
+        : S.thaw < MAX_THAW ? ` Reaching Thaw ${S.thaw + 1} first would give +${E.rekindleGain({ thaw: S.thaw + 1 })} ✦.` : '';
+      setText(info, `Starlight: ${fmtInt(S.meta.starlight)} (earned ${fmtInt(S.meta.starlightEarned)} over ${S.meta.runs} run${S.meta.runs > 1 ? 's' : ''}). Rekindling grants 2×(1²+2²+…+T²) Starlight for the Thaw T you reached.${next}`);
+    });
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '✦ Rekindle'),
+      h('p', { class: 'muted' }, 'Start a new winter. You lose cinders, units, Burrows, upgrades, buildings, Thaws and Hearth choices. You keep Starlight, Constellation perks, stats and settings.'),
+      info, btn));
+    const autos = h('div', { class: 'controls' });
+    if (S.meta.perks.autopoke) autos.append(this.toggle('Poking Pal active', () => E.autoOn(S, 'poke'), (v) => E.setAuto(S, 'poke', null, v)));
+    if (S.meta.perks.autosun) autos.append(this.toggle('Sunmote Snare active', () => E.autoOn(S, 'sun'), (v) => E.setAuto(S, 'sun', null, v)));
+    if (autos.childNodes.length) wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Automation'), autos));
+    const groups = [['auto', 'Automation: old chores, done for you'], ['start', 'Head start'], ['mult', 'Constellations (multipliers)']];
+    for (const [cat, title] of groups) {
+      const grid = h('div', { class: 'grid' });
+      for (const def of PERKS.filter((p) => p.cat === cat)) {
+        if (!E.perkVisible(S, def)) {
+          grid.append(h('div', { class: 'buy locked-perk' }, h('span', { class: 'b-top' }, h('span', { class: 'b-name' }, '???')), h('span', { class: 'b-why' }, `Reach Thaw ${def.req.best} to reveal`)));
+          continue;
+        }
+        const b = this.buyButton({
+          label: () => `${def.name}${def.max > 1 ? `  ${S.meta.perks[def.id] || 0}/${def.max}` : S.meta.perks[def.id] ? '  ✓' : ''}`,
+          cost: () => ((S.meta.perks[def.id] || 0) >= def.max ? 'owned' : `${E.perkCost(def, S.meta.perks[def.id] || 0)} ✦`),
+          check: () => E.checkPerk(S, def.id),
+          onBuy: () => E.buyPerk(S, def.id),
+          extra: () => def.desc,
+        });
+        this.updaters.push(() => b.classList.toggle('owned', (S.meta.perks[def.id] || 0) >= def.max));
+        grid.append(b);
+      }
+      wrap.append(h('div', { class: 'card-title section' }, title), grid);
+    }
+    return wrap;
+  }
+
+  confirmRekindle() {
+    const S = this.S;
+    if (!E.checkRekindle(S).ok) return;
+    const gain = E.rekindleGain(S);
+    this.modal('Rekindle?', h('div', {},
+      h('p', {}, `You will gain ${gain} Starlight.`),
+      h('p', { class: 'muted' }, 'Resets: cinders, units, Burrows, upgrades, buildings, Thaws, heap, Hearth choices.'),
+      h('p', { class: 'muted' }, 'Keeps: Starlight, Constellation perks, automation, stats, settings.')), [
+      { label: 'Cancel' },
+      { label: `Rekindle (+${gain} ✦)`, primary: true, onClick: () => {
+        E.rekindle(S);
+        this.tab = 'stars';
+        this.sig = '';
+        this.o.save();
+        this.update(true);
+      } },
+    ]);
+  }
+
+  // -------------------------------------------------------------- stats
+  tab_stats() {
+    const S = this.S;
+    const wrap = h('div', { class: 'stats' });
+    const dl = h('dl');
+    const rows = [
+      ['Time played', () => fmtClock(S.stats.playTime)],
+      ['This run', () => fmtClock(S.stats.playTime - S.runStart)],
+      ['Run', () => `#${S.meta.runs}`],
+      ['Best Thaw', () => `${S.meta.bestThaw}`],
+      ['Cinders earned (all time)', () => fmt(S.stats.lifetime)],
+      ['Best income', () => `${fmt(S.stats.maxCps)}/s`],
+      ['Damage dealt', () => fmt(S.stats.damage)],
+      ['Your pokes', () => fmtInt(S.stats.pokes)],
+      ['Sunmotes caught', () => fmtInt(S.stats.sunmotes)],
+      ['Cinders delivered / burned / lost (this run)', () => `${fmt(S.acc.deposited)} / ${fmt(S.acc.burned)} / ${fmt(S.acc.lost)}`],
+      ['Offline time credited', () => fmtTime(S.stats.offlineTime)],
+      ['Nubs', () => `${totalNubs(S)} (${idleNubs(S)} idle)`],
+      ['Damage per second (units)', () => fmt(this.st.dps)],
+    ];
+    for (const [k, f] of rows) {
+      const dd = h('dd');
+      this.updaters.push(() => setText(dd, f()));
+      dl.append(h('dt', {}, k), dd);
+    }
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Statistics'), dl));
+    const splits = h('ol', { class: 'splits' });
+    this.updaters.push(() => {
+      const n = S.stats.thawTimes.length + (S.ended ? 1 : 0);
+      if (splits._n === n) return;
+      splits._n = n;
+      splits.replaceChildren(...S.stats.thawTimes.map((t, i) => h('li', {}, `Thaw ${i + 1} · ${THAW_NAMES[i + 1]}: ${fmtClock(t)}`)),
+        S.ended ? h('li', { class: 'gold' }, `Sunspire: ${fmtClock(S.ended.playTime)}`) : null);
+    });
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Split times (first reach)'), splits));
+    return wrap;
+  }
+
+  // -------------------------------------------------------------- options
+  tab_options() {
+    const S = this.S;
+    const st = S.settings;
+    const apply = () => {
+      this.o.onSettings();
+      this.update();
+    };
+    const vol = h('input', { type: 'range', min: '0', max: '100', step: '1', value: String(Math.round(st.volume * 100)), 'aria-label': 'Volume' });
+    vol.addEventListener('input', () => {
+      st.volume = Number(vol.value) / 100;
+      apply();
+    });
+    const sel = (label, key, opts) => {
+      const s = h('select', { 'aria-label': label }, ...opts.map(([v, l]) => h('option', { value: v, selected: st[key] === v ? true : null }, l)));
+      s.addEventListener('change', () => {
+        st[key] = s.value;
+        apply();
+      });
+      return h('label', { class: 'opt' }, h('span', {}, label), s);
+    };
+    const wrap = h('div', { class: 'options' });
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Audio & display'),
+      h('label', { class: 'opt' }, h('span', {}, 'Volume'), vol),
+      this.toggle('Sound effects', () => st.sfx, (v) => { st.sfx = v; apply(); }),
+      this.toggle('Music', () => st.music, (v) => { st.music = v; apply(); }),
+      this.toggle('Screen shake', () => st.shake, (v) => { st.shake = v; apply(); }),
+      this.toggle('Hints', () => st.hints, (v) => { st.hints = v; apply(); }),
+      sel('Particles', 'particles', [['high', 'High'], ['low', 'Low']]),
+      sel('Numbers', 'numbers', [['short', '1.23M'], ['sci', '1.23e6']])));
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Save'),
+      h('p', { class: 'muted' }, 'The game saves automatically every 10 seconds and when you leave.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => { this.o.save(); this.toast('Saved'); } }, 'Save now'),
+        h('button', { class: 'btn', onclick: () => this.showExport() }, 'Export'),
+        h('button', { class: 'btn', onclick: () => this.showImport() }, 'Import'),
+        h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'About'),
+      h('p', { class: 'muted' }, 'Last Ember: a small, finishable incremental game. Strike the Ember, carry its cinders, let the rest warm the frozen ground, and bring back the sun.'),
+      h('p', { class: 'muted' }, 'Keys: Space = poke · 1–5 = tabs.')));
+    return wrap;
+  }
+
+  showExport() {
+    const ta = h('textarea', { readonly: true, rows: '6', 'aria-label': 'Exported save' });
+    ta.value = this.o.exportSave();
+    this.modal('Export save', h('div', {}, h('p', { class: 'muted' }, 'Copy this text somewhere safe.'), ta), [
+      { label: 'Copy', primary: true, keepOpen: true, onClick: () => { ta.select(); navigator.clipboard?.writeText(ta.value).then(() => this.toast('Copied'), () => document.execCommand('copy')); } },
+      { label: 'Close' },
+    ]);
+    setTimeout(() => ta.select(), 50);
+  }
+
+  showImport() {
+    const ta = h('textarea', { rows: '6', 'aria-label': 'Save to import', placeholder: 'Paste an exported save here' });
+    const err = h('p', { class: 'error' });
+    this.modal('Import save', h('div', {}, ta, err), [
+      { label: 'Cancel' },
+      { label: 'Import', primary: true, keepOpen: true, onClick: (close) => {
+        const r = this.o.importSave(ta.value);
+        if (r.ok) {
+          close();
+          this.toast('Save imported');
+        } else setText(err, r.reason);
+      } },
+    ]);
+  }
+
+  confirmReset() {
+    const inp = h('input', { type: 'text', 'aria-label': 'Type RESET to confirm', placeholder: 'type RESET' });
+    const err = h('p', { class: 'error' });
+    this.modal('Hard reset', h('div', {}, h('p', {}, 'This deletes everything, including Starlight and perks. It cannot be undone.'), inp, err), [
+      { label: 'Cancel' },
+      { label: 'Delete everything', danger: true, keepOpen: true, onClick: (close) => {
+        if (inp.value.trim().toUpperCase() !== 'RESET') {
+          setText(err, 'Type RESET to confirm.');
+          return;
+        }
+        close();
+        this.o.reset();
+      } },
+    ]);
+  }
+
+  // -------------------------------------------------------------- modals, toasts, hints
+  modal(title, body, buttons) {
+    const back = h('div', { class: 'modal-back' });
+    const close = () => back.remove();
+    const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      h('h2', {}, title), body,
+      h('div', { class: 'modal-buttons' }, ...buttons.map((b) => h('button', {
+        class: `btn${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}`,
+        onclick: () => {
+          if (b.onClick) b.onClick(close);
+          if (!b.keepOpen) close();
+        },
+      }, b.label))));
+    back.append(box);
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close();
+    });
+    back.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') close();
+    });
+    this.modalRoot.append(back);
+    const first = box.querySelector('input, textarea, .btn.primary, .btn');
+    if (first) setTimeout(() => first.focus(), 30);
+    return close;
+  }
+
+  toast(msg, kind = '') {
+    const t = h('div', { class: `toast ${kind}` }, msg);
+    this.toasts.append(t);
+    while (this.toasts.childNodes.length > 4) this.toasts.firstChild.remove();
+    setTimeout(() => t.classList.add('out'), 3200);
+    setTimeout(() => t.remove(), 3800);
+  }
+
+  showOffline(r) {
+    if (!r) return;
+    const items = [h('p', {}, `You were away for ${fmtTime(r.elapsed)}${r.elapsed > r.sec ? ` (credited ${fmtTime(r.sec)}, the maximum)` : ''}.`)];
+    items.push(h('p', {}, `Your Nubs kept working at ${Math.round(r.eff * 100)}% efficiency: +${fmt(r.gain)} cinders.`));
+    if (r.warmGain > 0) items.push(h('p', {}, `The ground warmed by ${fmt(r.warmGain)}.${r.thawed ? ' It thawed!' : ''}`));
+    this.modal('Welcome back', h('div', {}, ...items), [{ label: 'Continue', primary: true }]);
+  }
+
+  showEnding() {
+    const S = this.S;
+    const splits = S.stats.thawTimes.map((t, i) => h('li', {}, `Thaw ${i + 1}: ${fmtClock(t)}`));
+    this.modal('☀ The sun rises', h('div', { class: 'ending' },
+      h('p', {}, 'The Nubs threw the last ember back into the sky, and the valley is warm again. A new little ember has already tumbled into the meadow…'),
+      h('p', { class: 'big' }, `Finished in ${fmtClock(S.ended.playTime)} of play over ${S.meta.runs} run${S.meta.runs > 1 ? 's' : ''}.`),
+      h('ol', { class: 'splits' }, ...splits),
+      h('p', { class: 'muted' }, `Cinders earned: ${fmt(S.stats.lifetime)} · Pokes: ${fmtInt(S.stats.pokes)} · Sunmotes: ${fmtInt(S.stats.sunmotes)}`),
+      h('p', { class: 'muted' }, 'Thanks for playing! You can keep playing in the warm valley, or try for a faster time with a hard reset.')),
+    [{ label: 'Keep playing', primary: true }]);
+  }
+
+  handleEvents(events) {
+    const S = this.S;
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'thaw': {
+          const unl = BUILDING_ORDER.filter((b) => BUILDINGS[b].unlock?.thaw === ev.level).map((b) => BUILDINGS[b].name);
+          this.toast(`Thaw ${ev.level}: ${THAW_NAMES[ev.level]}! Cinders ×3, +1 Heartcoal${unl.length ? `. New: ${unl.join(', ')}` : ''}`, 'big');
+          if (ev.level === REKINDLE_MIN_THAW && S.meta.runs === 1) this.toast('The stars stir… Rekindling is now possible (Stars tab).', 'star');
+          if (ev.level === MAX_THAW) this.toast('Spring! The Sunspire can be built.', 'big');
+          break;
+        }
+        case 'hire':
+          for (const m of BUILDINGS[ev.b].kinship || []) {
+            if (S.b[ev.b].count >= m.n && S.b[ev.b].count - ev.n < m.n) this.toast(`Kinship! ${m.desc}`, 'kin');
+          }
+          break;
+        case 'buff':
+          this.toast(ev.id === 'windfall' ? `Sunmote: Windfall, +${fmt(ev.amount)} cinders!` : `Sunmote: ${BUFFS[ev.id].name}! ${BUFFS[ev.id].desc}`, 'gold');
+          break;
+        case 'rekindle':
+          this.toast(`Rekindled: +${ev.gain} Starlight. A new winter begins.`, 'star');
+          break;
+        case 'finale':
+          setTimeout(() => this.showEnding(), 9000);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  updateHint() {
+    const S = this.S;
+    if (!S.settings.hints) {
+      this.hintEl.hidden = true;
+      this.hint = null;
+      return;
+    }
+    const now = performance.now() / 1000;
+    if (this.hint) {
+      const t = now - this.hintT;
+      if (this.hint.done(S, t) || S.hints[this.hint.id]) {
+        S.hints[this.hint.id] = true;
+        this.hint = null;
+      }
+    }
+    if (!this.hint) {
+      const next = HINTS.find((x) => !S.hints[x.id] && x.when(S));
+      if (next) {
+        this.hint = next;
+        this.hintT = now;
+        this.hintEl.replaceChildren(h('span', {}, next.text), h('button', { class: 'x', 'aria-label': 'Dismiss hint', onclick: () => { S.hints[next.id] = true; this.updateHint(); } }, '×'));
+      }
+    }
+    this.hintEl.hidden = !this.hint;
+  }
+
+  focusBuilding(b) {
+    if (this.tab !== 'village') this.setTab('village');
+    const el = document.getElementById(`card-${b}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      el.classList.remove('flash');
+      void el.offsetWidth;
+      el.classList.add('flash');
+    }
+  }
+}
+
+export { UNIT_TYPES };

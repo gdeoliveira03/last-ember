@@ -1,0 +1,309 @@
+// Browser entry point: game loop, input, saving, offline progress.
+import { SIM_DT, SAVE_KEY, GROUND, BUILDINGS, HOARD_X, OFFLINE_MIN_SEC, POKE_MIN_INTERVAL, EMBER_X, EMBER_Y, EMBER_R } from './config.js';
+import { createState, serialize, deserialize, decodeSave, encodeSave } from './sim/state.js';
+import { tick } from './sim/game.js';
+import { poke, isOnEmber, sunmotePos, clickSunmote, applyOffline } from './sim/world.js';
+import { Renderer } from './render/renderer.js';
+import { UI } from './ui/ui.js';
+import { Audio } from './audio/audio.js';
+import { setNumberMode } from './ui/format.js';
+
+const AUTOSAVE_SEC = 10;
+let resetting = false;
+let loadProblem = null;
+
+function readSave() {
+  let raw = null;
+  try {
+    raw = localStorage.getItem(SAVE_KEY);
+  } catch {
+    loadProblem = 'Saving is unavailable in this browser (storage blocked). Progress will not persist.';
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    return deserialize(JSON.parse(raw));
+  } catch (err) {
+    try {
+      localStorage.setItem(`${SAVE_KEY}.corrupt.${Date.now()}`, raw);
+    } catch { /* ignore */ }
+    loadProblem = 'Your save could not be read, so a new game was started. The old data was backed up.';
+    console.info('Save could not be loaded:', err && err.message);
+    return null;
+  }
+}
+
+const loaded = readSave();
+const S = loaded || createState((Date.now() % 2147483647) | 0);
+if (!S.stats.startedAt) S.stats.startedAt = Date.now();
+
+const canvas = document.getElementById('game');
+const renderer = new Renderer(canvas);
+const stage = document.getElementById('stage');
+renderer.onPalette = (p) => {
+  // letterbox bars continue the sky above and the ground below
+  stage.style.background = `linear-gradient(${p.sky0} 0%, ${p.sky1} 49.9%, ${p.dirt2} 50.1%, ${p.dirt2} 100%)`;
+};
+const audio = new Audio();
+
+function save() {
+  if (resetting) return;
+  S.savedAt = Date.now();
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(serialize(S)));
+  } catch (err) {
+    console.info('Save failed:', err && err.message);
+  }
+}
+
+function replaceState(next) {
+  for (const k of Object.keys(S)) delete S[k];
+  Object.assign(S, next);
+  renderer.palThaw = -1;
+  applySettings();
+}
+
+const ui = new UI(S, {
+  save,
+  exportSave: () => encodeSave(S),
+  importSave: (text) => {
+    try {
+      const next = decodeSave(text);
+      replaceState(next);
+      save();
+      ui.sig = '';
+      ui.update(true);
+      return { ok: true };
+    } catch (err) {
+      console.info('Import failed:', err && err.message);
+      return { ok: false, reason: "That doesn't look like a Last Ember save. Paste the full text from Export." };
+    }
+  },
+  reset: () => {
+    resetting = true;
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch { /* ignore */ }
+    location.reload();
+  },
+  audio,
+  renderer,
+  onSettings: () => applySettings(),
+});
+
+function applySettings() {
+  renderer.setOptions(S.settings);
+  audio.setOptions(S.settings);
+  setNumberMode(S.settings.numbers);
+}
+
+applySettings();
+ui.mount();
+if (loadProblem) ui.toast(loadProblem, 'warn');
+
+// ---------------------------------------------------------------- offline progress at load
+if (loaded && S.savedAt > 0) {
+  const elapsed = (Date.now() - S.savedAt) / 1000;
+  const r = applyOffline(S, elapsed);
+  if (r) {
+    flushEvents(true);
+    ui.showOffline(r);
+  }
+}
+
+// ---------------------------------------------------------------- loop
+function flushEvents(uiOnly = false) {
+  if (!S.events.length) return;
+  if (!uiOnly) {
+    renderer.handleEvents(S, S.events);
+    audio.handleEvents(S.events);
+  }
+  ui.handleEvents(S.events);
+  S.events.length = 0;
+}
+
+function simulate(sec) {
+  // Fast-forward without rendering (used after short tab stalls).
+  const steps = Math.floor(sec / SIM_DT);
+  for (let i = 0; i < steps; i++) {
+    tick(S, SIM_DT);
+    if (S.events.length > 200) S.events = S.events.filter((e) => e.type !== 'hit' && e.type !== 'dep');
+  }
+  S.events = S.events.filter((e) => e.type !== 'hit' && e.type !== 'dep');
+  flushEvents(true);
+}
+
+let last = performance.now();
+let acc = 0;
+let uiT = 0;
+let saveT = 0;
+
+const perf = { frames: 0, workMs: 0, maxMs: 0 };
+
+function frame(now) {
+  const t0 = performance.now();
+  let dt = (now - last) / 1000;
+  last = now;
+  if (!(dt >= 0)) dt = 0;
+  if (dt > 1) {
+    // The tab was hidden or the machine slept.
+    if (dt >= OFFLINE_MIN_SEC) {
+      const r = applyOffline(S, dt);
+      flushEvents(true);
+      if (r && dt > 120) ui.showOffline(r);
+    } else simulate(dt);
+    dt = 0;
+    acc = 0;
+  }
+  acc += dt;
+  let steps = 0;
+  while (acc >= SIM_DT && steps < 20) {
+    tick(S, SIM_DT);
+    flushEvents();
+    acc -= SIM_DT;
+    steps++;
+  }
+  if (steps >= 20) acc = 0;
+  renderer.render(S, Math.min(1, acc / SIM_DT), dt);
+  audio.update(S.thaw);
+  uiT += dt;
+  if (uiT >= 0.125) {
+    uiT = 0;
+    ui.update();
+  }
+  saveT += dt;
+  if (saveT >= AUTOSAVE_SEC) {
+    saveT = 0;
+    save();
+  }
+  const work = performance.now() - t0;
+  perf.frames++;
+  perf.workMs += work;
+  if (work > perf.maxMs) perf.maxMs = work;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') save();
+});
+window.addEventListener('pagehide', save);
+window.addEventListener('beforeunload', save);
+
+// ---------------------------------------------------------------- input
+function buildingAt(x, y) {
+  if (y < GROUND - 36 || y > GROUND + 3) return null;
+  if (Math.abs(x - HOARD_X) <= 13) return 'hoard';
+  for (const id of Object.keys(BUILDINGS)) {
+    if (id === 'hoard' || !S.b[id].built) continue;
+    if (Math.abs(x - BUILDINGS[id].x) <= 12) return id;
+  }
+  return null;
+}
+
+function sunmoteAt(x, y) {
+  const p = sunmotePos(S);
+  return p && Math.hypot(p.x - x, p.y - y) <= 12;
+}
+
+let holdTimer = null;
+let holdPos = null;
+let lastPokeMs = -1e9;
+const POKE_MS = 1000 * POKE_MIN_INTERVAL;
+
+function playerPoke(x, y) {
+  const now = performance.now();
+  if (now - lastPokeMs < POKE_MS) return;
+  lastPokeMs = now;
+  poke(S, x, y);
+  flushEvents();
+}
+
+function stopHold() {
+  if (holdTimer) clearInterval(holdTimer);
+  holdTimer = null;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  const p = renderer.toWorld(e.clientX, e.clientY);
+  if (sunmoteAt(p.x, p.y)) {
+    clickSunmote(S);
+    flushEvents();
+    return;
+  }
+  if (isOnEmber(p.x, p.y)) {
+    playerPoke(p.x, p.y);
+    holdPos = p;
+    stopHold();
+    holdTimer = setInterval(() => {
+      if (holdPos) playerPoke(holdPos.x, holdPos.y);
+    }, 125);
+    canvas.setPointerCapture?.(e.pointerId);
+    return;
+  }
+  const b = buildingAt(p.x, p.y);
+  if (b) ui.focusBuilding(b);
+});
+canvas.addEventListener('pointermove', (e) => {
+  const p = renderer.toWorld(e.clientX, e.clientY);
+  if (holdTimer) holdPos = isOnEmber(p.x, p.y) ? p : null;
+  canvas.style.cursor = isOnEmber(p.x, p.y) || sunmoteAt(p.x, p.y) || buildingAt(p.x, p.y) ? 'pointer' : 'default';
+});
+window.addEventListener('pointerup', stopHold);
+window.addEventListener('pointercancel', stopHold);
+window.addEventListener('blur', stopHold);
+
+window.addEventListener('keydown', (e) => {
+  audio.unlock();
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (document.querySelector('.modal-back')) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    const a = -0.3 - Math.random() * 1.1;
+    playerPoke(EMBER_X + Math.cos(a) * EMBER_R, EMBER_Y + Math.sin(a) * EMBER_R);
+  } else if (/^Digit[1-5]$/.test(e.code)) {
+    const tabs = ui.visibleTabs();
+    const i = Number(e.code.slice(5)) - 1;
+    if (tabs[i]) ui.setTab(tabs[i][0]);
+  }
+});
+document.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+
+// ---------------------------------------------------------------- debug / test hooks
+window.lastEmber = {
+  get state() {
+    return S;
+  },
+  renderer,
+  ui,
+  audio,
+  fastForward(sec) {
+    simulate(sec);
+    ui.update(true);
+  },
+  save,
+  /** Runs n frames synchronously (sim tick + render + UI every 8th) and returns ms per frame. */
+  benchmark(n = 120) {
+    const t0 = performance.now();
+    let worst = 0;
+    for (let i = 0; i < n; i++) {
+      const f0 = performance.now();
+      tick(S, SIM_DT);
+      flushEvents();
+      renderer.render(S, 1, SIM_DT);
+      if (i % 8 === 0) ui.update();
+      worst = Math.max(worst, performance.now() - f0);
+    }
+    return { avgMs: (performance.now() - t0) / n, worstMs: worst };
+  },
+  /** Average and worst per-frame work (sim + render + UI) since the last call. */
+  frameStats() {
+    const r = { frames: perf.frames, avgMs: perf.frames ? perf.workMs / perf.frames : 0, maxMs: perf.maxMs };
+    perf.frames = 0;
+    perf.workMs = 0;
+    perf.maxMs = 0;
+    return r;
+  },
+};

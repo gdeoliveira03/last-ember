@@ -1,0 +1,13 @@
+{
+  "name": "last-ember",
+  "version": "1.0.0",
+  "description": "Last Ember — a small, finishable physical incremental game.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node tools/serve.js",
+    "test": "node --test tests/*.test.js",
+    "balance": "node tools/balance.js"
+  },
+  "engines": { "node": ">=18" }
+}
