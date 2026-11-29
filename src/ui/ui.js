@@ -1,7 +1,7 @@
 // DOM user interface. Builds each tab once per "structure signature" and updates the
 // dynamic bits (text, disabled state) at ~8 Hz.
 import {
-  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW,
+  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT,
   BUFFS, NUBS_PER_BURROW, MAX_BURROWS, thawThreshold, UNIT_TYPES,
 } from '../config.js';
 import * as E from '../sim/economy.js';
@@ -152,6 +152,42 @@ function burrowDelta(S, n) {
 function effectNow(S, id) {
   const e = EFFECT[id];
   return e ? `${e[1](getStats(S)[e[0]])} ${e[2]}` : null;
+}
+
+// ------------------------------------------------------------------ spoiler guard
+// Nothing names a mechanic before the player has met it: future Nubs and buildings, Sunmotes,
+// Heartcoals and the Hearth, Rekindle and Starlight. Text that mentions one is masked as "???".
+const SPOIL_EXTRA = { sling: ['snowball', 'snowballs', 'Chill', 'chilled'], bellows: ['Heat'], kite: ['kite'], boulder: ['Boulder', 'Boulders'] };
+let spoilKey = null;
+let spoilRe = null;
+function hiddenWords(S) {
+  const w = [];
+  for (const b of UNIT_TYPES) {
+    if (S.b[b].built || E.isUnlocked(S, b)) continue;
+    const d = BUILDINGS[b];
+    w.push(d.name, d.unit, `${d.unit}s`, ...(SPOIL_EXTRA[b] || []));
+  }
+  if (!metSunmote(S)) w.push('Sunmote', 'Sunmotes');
+  if (!(S.heartcoalsEarned > 0 || S.meta.runs > 1)) w.push('Heartcoal', 'Heartcoals', 'Hearth');
+  if (!metRekindle(S)) w.push('Rekindle', 'Rekindling', 'Starlight');
+  return w;
+}
+function metSunmote(S) {
+  return S.stats.sunmotes > 0 || !!S.sunmote.active || !!S.hints.sunmote || S.meta.runs > 1;
+}
+function metRekindle(S) {
+  return S.meta.bestThaw >= REKINDLE_MIN_THAW || S.meta.starlightEarned > 0;
+}
+/** True if `text` names something the player hasn't unlocked yet. */
+function spoils(S, text) {
+  const words = hiddenWords(S);
+  const key = words.join('|');
+  if (key !== spoilKey) {
+    spoilKey = key;
+    // Words are plain names (letters and spaces), so no regex escaping is needed.
+    spoilRe = words.length ? new RegExp(`\\b(${words.join('|')})\\b`, 'i') : null;
+  }
+  return !!spoilRe && spoilRe.test(text);
 }
 
 // ------------------------------------------------------------------ buy-row states
@@ -338,7 +374,9 @@ export class UI {
     const bt = S.buffs.map((b) => `${BUFFS[b.id].name} ${Math.ceil(b.t)}s`).join('  ');
     setText(el.buffs, bt);
     const can = E.checkRekindle(S).ok;
+    if (can && el.rek.hidden && this.hudShown) el.rek.classList.add('arrive');
     el.rek.hidden = !can;
+    this.hudShown = true;
     if (can) setText(el.rek, `✦ Rekindle +${E.rekindleGain(S)}`);
     el.right.hidden = !can && !bt;
   }
@@ -642,7 +680,7 @@ export class UI {
     if (b === 'hoard') card = this.hoardCard();
     else if (kind === 'built') card = this.unitCard(b);
     else if (kind === 'new') card = this.buildCard(b);
-    else card = h('div', { class: 'card locked', id: `card-${b}` }, h('div', { class: 'card-title' }, `??? · ${BUILDINGS[b].name}`), h('p', { class: 'muted' }, E.unlockText(b)));
+    else card = h('div', { class: 'card locked', id: `card-${b}` }, h('div', { class: 'card-title' }, '???'), h('p', { class: 'muted' }, `${E.unlockText(b)}. Keep going to find out what it is.`));
     wrap.append(h('div', { class: 'bview', id: 'bview', role: 'tabpanel', 'aria-labelledby': `bchip-${b}` }, card));
     return wrap;
   }
@@ -662,20 +700,20 @@ export class UI {
     for (const b of BUILDING_ORDER) {
       const u = BUILDINGS[b].unlock || {};
       if (u.lifetime && !E.isUnlocked(S, b)) {
-        return { b, text: `${BUILDINGS[b].name} unlocks at ${fmt(u.lifetime)} cinders earned`, sub: `${fmt(S.stats.lifetime)} / ${fmt(u.lifetime)}`, f: Math.min(1, S.stats.lifetime / u.lifetime) };
+        return { b, text: `Something new unlocks at ${fmt(u.lifetime)} cinders earned`, sub: `${fmt(S.stats.lifetime)} / ${fmt(u.lifetime)}`, f: Math.min(1, S.stats.lifetime / u.lifetime) };
       }
     }
     const goals = [];
     for (const b of BUILDING_ORDER) {
       const t = BUILDINGS[b].unlock?.thaw;
-      if (t && t > S.thaw) goals.push([t, BUILDINGS[b].name]);
+      if (t && t > S.thaw) goals.push([t, 'something new']);
     }
-    if (S.meta.bestThaw < REKINDLE_MIN_THAW && S.thaw < REKINDLE_MIN_THAW) goals.push([REKINDLE_MIN_THAW, 'Rekindle']);
+    if (S.meta.bestThaw < REKINDLE_MIN_THAW && S.thaw < REKINDLE_MIN_THAW) goals.push([REKINDLE_MIN_THAW, 'something new']);
     goals.push([MAX_THAW, 'the Sunspire']);
     goals.sort((a, b) => a[0] - b[0]);
     const [t] = goals[0] || [];
     if (t && t > S.thaw) {
-      const what = goals.filter((g) => g[0] === t).map((g) => g[1]).join(' and ');
+      const what = [...new Set(goals.filter((g) => g[0] === t).map((g) => g[1]))].join(' and ');
       const away = t - S.thaw;
       return { text: `Thaw ${t} unlocks ${what}${away > 1 ? ` (${away} Thaws to go)` : ''}`, sub: `Warmth ${fmtPct(warm)}`, f: warm };
     }
@@ -843,7 +881,8 @@ export class UI {
         this.updaters.push(() => {
           const ok = kin(S, m.id);
           li.classList.toggle('ok', ok);
-          setText(li, `${ok ? '✓' : `${Math.min(S.b[b].count, m.n)}/${m.n}`}  ${m.desc}`);
+          const desc = spoils(S, m.desc) ? '???: a bonus for a Nub you haven’t met yet' : m.desc;
+          setText(li, `${ok ? '✓' : `${Math.min(S.b[b].count, m.n)}/${m.n}`}  ${desc}`);
         });
         kl.append(li);
       }
@@ -888,16 +927,17 @@ export class UI {
         S.meta.perks.autohearth ? this.toggle('Hearth Keeper (auto re-buy)', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)) : null)));
     const grid = h('div', { class: 'grid' });
     for (const def of HEARTH) {
+      const hidden = () => !S.hearth[def.id] && spoils(S, def.desc);
       grid.append(this.buyButton({
-        label: def.name,
-        cost: () => `${def.cost} ♦`,
+        label: () => (hidden() ? '???' : def.name),
+        cost: () => (hidden() ? '' : `${def.cost} ♦`),
         currency: 'heartcoals',
         price: () => def.cost,
         maxed: () => !!S.hearth[def.id],
         maxedLabel: 'OWNED',
-        check: () => E.checkHearth(S, def.id),
-        onBuy: () => E.buyHearth(S, def.id),
-        extra: () => def.desc,
+        check: () => (hidden() ? { ok: false, code: E.LOCKED, reason: 'Revealed later' } : E.checkHearth(S, def.id)),
+        onBuy: () => (hidden() ? { ok: false, code: E.LOCKED, reason: 'Revealed later' } : E.buyHearth(S, def.id)),
+        extra: () => (hidden() ? 'Something you haven’t discovered yet.' : def.desc),
       }));
     }
     wrap.append(grid);
@@ -1052,7 +1092,7 @@ export class UI {
         h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'About'),
       h('p', { class: 'muted' }, 'Last Ember: a small, finishable incremental game. Strike the Ember, carry its cinders, let the rest warm the frozen ground, and bring back the sun.'),
-      h('p', { class: 'muted' }, 'Keys: Space = poke · S = catch a Sunmote · H = how to play · 1–5 = tabs (←/→ inside the tab bar).'),
+      h('p', { class: 'muted' }, `Keys: Space = poke${metSunmote(S) ? ' · S = catch a Sunmote' : ''} · H = how to play · 1–5 = tabs (←/→ inside the tab bar).`),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.showGuide() }, 'How to play'))));
     return wrap;
   }
@@ -1176,11 +1216,39 @@ export class UI {
       this.heldToasts.push([msg, kind]);
       return;
     }
+    if (kind === 'thaw') {
+      this.showThawBanner(msg);
+      return;
+    }
     const t = h('div', { class: `toast ${kind}` }, msg);
     this.toasts.append(t);
     while (this.toasts.childNodes.length > 4) this.toasts.firstChild.remove();
     setTimeout(() => t.classList.add('out'), 3200);
     setTimeout(() => t.remove(), 3800);
+  }
+
+  // A short celebration across the valley when a Thaw lands (also announced to screen readers).
+  showThawBanner({ level, name, sub }) {
+    const el = this.bannerEl || (this.bannerEl = document.getElementById('thaw-banner'));
+    el.replaceChildren(
+      h('div', { class: 'tb-kicker' }, `Thaw ${level} of ${MAX_THAW}`),
+      h('div', { class: 'tb-name' }, name),
+      h('div', { class: 'tb-sub' }, sub));
+    el.hidden = false;
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+    const bar = this.hudEl?.warmFill?.parentElement;
+    if (bar) {
+      bar.classList.remove('thawed');
+      void bar.offsetWidth;
+      bar.classList.add('thawed');
+    }
+    clearTimeout(this.bannerT);
+    this.bannerT = setTimeout(() => {
+      el.classList.remove('on');
+      this.bannerT = setTimeout(() => { el.hidden = true; }, 800);
+    }, 3400);
   }
 
   // ---------------------------------------------------------------- guide
@@ -1194,41 +1262,41 @@ export class UI {
     const term = (name, text) => h('div', { class: 'g-term' }, h('dt', {}, name), h('dd', {}, text));
     return [
       { title: 'The last Ember', body: [
-        nubs('bonk', 'haul', 'sling', 'bellows', 'kite'),
+        nubs('haul', 'bonk'),
         p('The sun has gone out. All that is left is one glowing Ember, half-buried in a frozen valley.'),
         p('You look after the Nubs: small round folk who would very much like it to be spring again.'),
       ] },
       { title: 'Cinders are your money', body: [
         flow('Poke the Ember', 'Heap', 'Haulers', 'Hoard'),
         p('Click the Ember (or hold Space) and cinders fly out onto a heap. Haulers carry them to the Hoard on the right, and only delivered cinders can be spent.'),
-        p('Spend them in the Village: hire more Nubs, dig Burrows to house them, and buy upgrades. Bonkers hit the Ember for you; later Nubs bring new tricks.'),
+        p('Spend them in the Village: hire more Nubs, dig Burrows to house them, and buy upgrades. Bonkers hit the Ember for you.'),
       ] },
       { title: 'Leftovers keep you warm', body: [
         flow('Heap burns', 'Warmth', 'Thaw'),
         p('Cinders left on the heap slowly burn. That warms the ground: fill the Warmth bar at the top and the valley Thaws.'),
-        p('Each Thaw makes new cinders worth 3× more, unlocks new kinds of Nubs and gives you a Heartcoal to spend in the Hearth. So you balance two things: collect cinders to spend, or let them burn to move toward spring.'),
+        p('Each Thaw makes new cinders worth 3× more and opens up something new. So you balance two things: collect cinders to spend, or let them burn to move toward spring.'),
       ] },
       { title: 'Bring back the sun', body: [
         flow(`${MAX_THAW} Thaws`, 'Spring', '☀ Sunspire'),
         p(`After ${MAX_THAW} Thaws it is spring. Build the Sunspire and throw the Ember back into the sky to finish the game.`),
-        p(`From Thaw ${REKINDLE_MIN_THAW} you can Rekindle: start a new winter and earn Starlight for permanent upgrades and automation. Each run goes faster than the last.`),
         p('Lost? The Next goal at the bottom of the valley always says what to aim for. Hover over any Nub to see what it does, and press ? or H to read this again.'),
       ] },
       { title: 'Words you will see', glossary: true, body: [
-        h('dl', { class: 'g-terms' },
-          term('Cinders', 'Your money. They only count once delivered to the Hoard.'),
-          term('Heap', 'Where cinders land. When it is full, new cinders spill off and are lost.'),
-          term('Warmth', 'The top bar. Fills as the heap burns. Full Warmth = a Thaw.'),
-          term('Thaw', 'A step toward spring: cinders worth 3× more, new Nubs, +1 Heartcoal.'),
-          term('Nubs, Burrows', 'Your workers. Each Burrow houses 2. Hiring gives an idle Nub a job.'),
-          term('Huddle', 'Every Nub you house makes all Nubs work 1% harder.'),
-          term('Heat 🔥', 'Puffers heat the Ember: more cinders per hit and a faster-burning heap.'),
-          term('Chill ❄', 'Snowballs chill the Ember, and Bonkers hit a chilled Ember harder.'),
-          term('Crack', 'A snowball hitting a very hot Ember (Heat 40+): a big burst of damage.'),
-          term('Kinship', 'Bonuses for having 10 or 25 of the same Nub.'),
-          term('Sunmote', 'A golden spark that drifts by now and then. Click it (or press S) for a gift.'),
-          term('Heartcoal', 'Earned each Thaw. Spend them in the Hearth on big boosts for the current run.'),
-          term('Rekindle, Starlight', `From Thaw ${REKINDLE_MIN_THAW}: start over for Starlight, spent in Stars on upgrades that last forever.`)),
+        h('dl', { class: 'g-terms' }, ...[
+          ['Cinders', 'Your money. They only count once delivered to the Hoard.'],
+          ['Heap', 'Where cinders land. When it is full, new cinders spill off and are lost.'],
+          ['Warmth', 'The top bar. Fills as the heap burns. Full Warmth = a Thaw.'],
+          ['Thaw', 'A step toward spring: cinders worth 3× more, and something new opens up.'],
+          ['Nubs, Burrows', 'Your workers. Each Burrow houses 2. Hiring gives an idle Nub a job.'],
+          ['Huddle', 'Every Nub you house makes all Nubs work 1% harder.'],
+          ['Kinship', 'Bonuses for having 10 or 25 of the same Nub.'],
+          ['Chill ❄', 'Snowballs chill the Ember, and Bonkers hit a chilled Ember harder.'],
+          ['Heat 🔥', 'Puffers heat the Ember: more cinders per hit and a faster-burning heap.'],
+          ['Crack', 'A snowball hitting a very hot Ember (Heat 40+): a big burst of damage.'],
+          ['Sunmote', 'A golden spark that drifts by now and then. Click it (or press S) for a gift.'],
+          ['Heartcoal', 'Earned each Thaw. Spend them in the Hearth on big boosts for the current run.'],
+          ['Rekindle, Starlight', 'Start over for Starlight, spent in Stars on upgrades that last forever.'],
+        ].filter(([name, text]) => !spoils(this.S, `${name} ${text}`)).map(([name, text]) => term(name, text))),
       ] },
     ];
   }
@@ -1318,7 +1386,7 @@ export class UI {
       switch (ev.type) {
         case 'thaw': {
           const unl = BUILDING_ORDER.filter((b) => BUILDINGS[b].unlock?.thaw === ev.level).map((b) => BUILDINGS[b].name);
-          this.toast(`Thaw ${ev.level}: ${THAW_NAMES[ev.level]}! Cinders ×3, +1 Heartcoal${unl.length ? `. New: ${unl.join(', ')}` : ''}`, 'big');
+          this.toast({ level: ev.level, name: THAW_NAMES[ev.level], sub: ['Cinders worth ×3', '+1 Heartcoal', ...(unl.length ? [`New: ${unl.join(', ')}`] : [])].join(' · ') }, 'thaw');
           if (ev.level === REKINDLE_MIN_THAW && S.meta.runs === 1) this.toast('The stars stir… Rekindling is now possible (Stars tab).', 'star');
           if (ev.level === MAX_THAW) this.toast('Spring! The Sunspire can be built.', 'big');
           break;
@@ -1332,7 +1400,7 @@ export class UI {
             }
           }
           for (const m of BUILDINGS[ev.b].kinship || []) {
-            if (S.b[ev.b].count >= m.n && S.b[ev.b].count - ev.n < m.n) this.toast(`Kinship! ${m.desc}`, 'kin');
+            if (S.b[ev.b].count >= m.n && S.b[ev.b].count - ev.n < m.n) this.toast(`Kinship! ${spoils(S, m.desc) ? `${m.desc.split(':')[0]}: a bonus for a Nub you haven’t met yet` : m.desc}`, 'kin');
           }
           break;
         case 'buff':
@@ -1380,6 +1448,7 @@ export class UI {
   showTip(t, clientX, clientY) {
     const S = this.S;
     const el = this.tipEl || (this.tipEl = document.getElementById('tip'));
+    if (t.ember) return this.showEmberTip(clientX, clientY);
     const b = t.unit || t.building;
     const def = BUILDINGS[b];
     const key = t.unit ? `u:${b}:${S.b[b].count}` : `b:${b}:${S.b[b]?.count ?? 0}`;
@@ -1400,6 +1469,36 @@ export class UI {
       }
       el.replaceChildren(...kids);
     }
+    this.placeTip(el, clientX, clientY);
+  }
+
+  // The Ember's state in plain words. Only mechanics the player has met are mentioned.
+  showEmberTip(clientX, clientY) {
+    const S = this.S;
+    const st = this.st;
+    const el = this.tipEl || (this.tipEl = document.getElementById('tip'));
+    const lines = [];
+    if (S.b.bellows.built || S.heat > 0.5) {
+      const heat = Math.round(S.heat);
+      const word = heat >= CRACK_MIN_HEAT ? 'Hot: snowballs crack it for big damage' : heat >= 10 ? 'Warm' : 'Cold';
+      lines.push(`🔥 Heat ${heat}/100 · ${word}. Hotter means more cinders per hit and a faster-burning heap.`);
+    }
+    if (S.b.sling.count > 0) {
+      const chill = S.chill;
+      lines.push(`❄ Chill ${chill.toFixed(1)}/${st.maxChill} · Bonkers hit ${Math.round(chill * 8)}% harder.`);
+    }
+    const key = `e:${lines.join('|')}`;
+    if (el._key !== key) {
+      el._key = key;
+      el.replaceChildren(
+        h('div', { class: 'tip-head' }, h('b', {}, 'The last Ember')),
+        h('div', {}, 'Click it (or hold Space) to knock cinders loose.'),
+        ...lines.map((l) => h('div', { class: 'muted' }, l)));
+    }
+    this.placeTip(el, clientX, clientY);
+  }
+
+  placeTip(el, clientX, clientY) {
     el.hidden = false;
     // Next to the pointer, flipped to stay inside the playfield.
     const view = el.parentElement.getBoundingClientRect();

@@ -1,7 +1,7 @@
 // Canvas renderer. Reads sim state; never mutates it. All randomness here is cosmetic.
 import {
   W, H, GROUND, EMBER_X, EMBER_Y, EMBER_R, HEAP_X0, COL_W, NCOLS, HEAP_MAX_H, HOARD_X, GRAVITY,
-  BUILDINGS, MAX_THAW,
+  BUILDINGS, MAX_THAW, CRACK_MIN_HEAT,
 } from '../config.js';
 import { palette, CINDER } from './palette.js';
 import { nubSprite, emberSprites, heapTexture, makeCanvas, hash, vnoise, shade, NUB_COLORS } from './sprites.js';
@@ -160,6 +160,15 @@ export class Renderer {
           for (let i = 0; i < (lowFx ? 20 : 60); i++) {
             const c = Math.floor(rnd() * NCOLS);
             this.puff(HEAP_X0 + c * COL_W + 2, GROUND - this.lastHeights[c], 1, CINDER[Math.max(0, ev.level - 1)], 60);
+          }
+          // Celebration: light rings from the Ember and warm motes rising across the valley.
+          this.pushFx({ k: 'ring', x: EMBER_X, y: EMBER_Y - 10, vx: 0, vy: 0, g: 0, life: 0, max: 0.9, color: '#ffe9a8', r: 70 });
+          this.pushFx({ k: 'ring', x: EMBER_X, y: EMBER_Y - 10, vx: 0, vy: 0, g: 0, life: 0, max: 1.3, color: '#ffcf6a', r: 120 });
+          for (let i = 0; i < (lowFx ? 40 : 140); i++) {
+            this.pushFx({
+              k: i % 3 ? 'dot' : 'ember', x: rnd() * W, y: GROUND - rnd() * 30, vx: (rnd() - 0.5) * 10, vy: -(18 + rnd() * 45), g: -6,
+              life: 0, max: 1.6 + rnd() * 1.6, color: ['#ffcf6a', '#fff1b8', '#ff9a3a'][i % 3],
+            });
           }
           break;
         case 'rekindle':
@@ -552,20 +561,25 @@ export class Renderer {
     const ey = EMBER_Y - EMBER_R - 1;
     const lift = this.finale ? Math.min(1, Math.max(0, (this.finale.t - 2) / 5)) : 0;
     const yOff = -Math.floor(easeInOut(lift) * 230);
-    // outer glow
+    // outer glow: dull orange when cold, a wide golden glow when hot
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 2.2);
-    const glowA = 0.18 + heat * 0.25 + this.hitFlash * 0.25 + pulse * 0.05;
-    const gr = g.createRadialGradient(EMBER_X, EMBER_Y + yOff, EMBER_R * 0.6, EMBER_X, EMBER_Y + yOff, EMBER_R * 2.6);
-    gr.addColorStop(0, `rgba(255,140,60,${glowA.toFixed(3)})`);
-    gr.addColorStop(1, 'rgba(255,100,40,0)');
+    const glowA = Math.min(0.75, 0.14 + heat * 0.42 + this.hitFlash * 0.25 + pulse * 0.05);
+    const gR = Math.round(255);
+    const gG = Math.round(120 + heat * 90);
+    const gB = Math.round(50 + heat * 70);
+    const reach = EMBER_R * (2.2 + heat * 1.6);
+    const gr = g.createRadialGradient(EMBER_X, EMBER_Y + yOff, EMBER_R * 0.6, EMBER_X, EMBER_Y + yOff, reach);
+    gr.addColorStop(0, `rgba(${gR},${gG},${gB},${glowA.toFixed(3)})`);
+    gr.addColorStop(1, `rgba(${gR},${gG - 30},${gB - 20},0)`);
     g.fillStyle = gr;
-    g.fillRect(EMBER_X - EMBER_R * 3, EMBER_Y + yOff - EMBER_R * 3, EMBER_R * 6, EMBER_R * 6);
+    g.fillRect(EMBER_X - reach, EMBER_Y + yOff - reach, reach * 2, reach * 2);
+    this.drawFlames(g, heat, yOff);
     // crust
     const jx = this.hitFlash > 0.3 ? Math.round((rnd() - 0.5) * 2) : 0;
     g.drawImage(e.crust, ex + jx, ey + yOff);
     // cracks glow
     g.globalCompositeOperation = 'lighter';
-    g.globalAlpha = Math.min(1, 0.45 + heat * 0.45 + pulse * 0.1 + this.hitFlash * 0.6);
+    g.globalAlpha = Math.min(1, 0.3 + heat * 0.7 + pulse * 0.1 + this.hitFlash * 0.6);
     g.drawImage(e.glow, ex + jx, ey + yOff);
     if (this.hitFlash > 0.02) {
       g.globalAlpha = Math.min(0.6, this.hitFlash * 0.6);
@@ -591,8 +605,30 @@ export class Renderer {
       }
     }
     g.globalCompositeOperation = 'source-over';
-    // frost from chill
-    const chillF = st.maxChill > 0 ? S.chill / st.maxChill : 0;
+    // frost from chill: an icy tint over the whole Ember, a frost cap and twinkles
+    const chillF = st.maxChill > 0 ? Math.min(1, S.chill / st.maxChill) : 0;
+    if (chillF > 0.02) {
+      g.save();
+      g.beginPath();
+      g.arc(EMBER_X, EMBER_Y + yOff, EMBER_R, 0, TAU);
+      g.clip();
+      g.fillStyle = `rgba(150,210,255,${(chillF * 0.2).toFixed(3)})`;
+      g.fillRect(EMBER_X - EMBER_R, EMBER_Y + yOff - EMBER_R, EMBER_R * 2, EMBER_R * 2);
+      g.restore();
+      const tw = Math.floor(chillF * 6);
+      for (let i = 0; i < tw; i++) {
+        const ph = this.time * 1.3 + i * 2.1;
+        if (Math.sin(ph * 3) < 0.6) continue;
+        const a = -Math.PI * (0.1 + 0.8 * hash(i, Math.floor(ph), 77));
+        const rr = EMBER_R - 3 - hash(i, 3, 77) * 10;
+        g.fillStyle = '#ffffff';
+        g.fillRect(Math.round(EMBER_X + Math.cos(a) * rr), Math.round(EMBER_Y + yOff + Math.sin(a) * rr), 1, 1);
+      }
+    }
+    // steam when it is hot and chilled at once
+    if (chillF > 0.2 && heat > 0.4 && this.particles !== 'low' && rnd() < 0.12) {
+      this.pushFx({ k: 'smoke', x: EMBER_X - 14 + rnd() * 28, y: EMBER_Y + yOff - EMBER_R + 2, vx: (rnd() - 0.5) * 6, vy: -14 - rnd() * 8, g: 0, life: 0, max: 1.4, color: '#e8f4ff' });
+    }
     if (chillF > 0.02) {
       g.fillStyle = `rgba(200,235,255,${(0.25 + chillF * 0.6).toFixed(3)})`;
       const n = Math.floor(chillF * 70);
@@ -601,6 +637,33 @@ export class Renderer {
         const r = EMBER_R - 1 - hash(i, 2, 51) * 5;
         g.fillRect(Math.round(EMBER_X + Math.cos(a) * r), Math.round(EMBER_Y + yOff + Math.sin(a) * r), 1, 1);
       }
+    }
+  }
+
+  // Flames along the top of the Ember: none when cold, small and orange when warm, tall with
+  // white-hot cores at Heat 40+ (hot enough for snowballs to crack it).
+  drawFlames(g, heat, yOff) {
+    if (heat < 0.08 || this.finale) return;
+    const hot = heat * 100 >= CRACK_MIN_HEAT;
+    const n = Math.round(5 + heat * 13);
+    for (let k = 0; k < n; k++) {
+      const a = -Math.PI * (0.16 + 0.68 * ((k + 0.5) / n));
+      const bx = Math.round(EMBER_X + Math.cos(a) * (EMBER_R - 1));
+      const by = Math.round(EMBER_Y + yOff + Math.sin(a) * (EMBER_R - 1));
+      const fl = 0.55 + 0.45 * Math.sin(this.time * (8 + (k % 3)) + k * 1.9);
+      const hgt = Math.max(1, Math.round((2 + heat * 12) * fl * (0.6 + 0.4 * Math.sin(k * 2.3 + 1))));
+      for (let y = 0; y < hgt; y++) {
+        const f = y / hgt;
+        g.globalAlpha = 0.95 - f * 0.6;
+        g.fillStyle = f < 0.3 ? (hot ? '#fff4c8' : '#ffcf6a') : f < 0.65 ? '#ff9a3a' : '#e8502a';
+        const sway = Math.round(Math.sin(this.time * 5 + k + y * 0.4) * f * 1.5);
+        g.fillRect(bx + sway, by - y - 1, hot && f < 0.4 ? 2 : 1, 1);
+      }
+    }
+    g.globalAlpha = 1;
+    if (this.particles !== 'low' && rnd() < heat * 0.25) {
+      const a = -Math.PI * (0.2 + 0.6 * rnd());
+      this.pushFx({ k: 'ember', x: EMBER_X + Math.cos(a) * EMBER_R, y: EMBER_Y + yOff + Math.sin(a) * EMBER_R - 4, vx: (rnd() - 0.5) * 8, vy: -20 - rnd() * 25, g: -4, life: 0, max: 0.9 + rnd() * 0.8, color: hot ? '#fff1b8' : '#ffb35a' });
     }
   }
 

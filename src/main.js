@@ -231,7 +231,9 @@ function unitAt(x, y) {
 
 // What the pointer is over, for the tooltip: a Nub wins over the building behind it.
 function thingAt(x, y) {
-  if (isOnEmber(x, y) || sunmoteAt(x, y)) return null;
+  if (sunmoteAt(x, y)) return null;
+  // The Ember explains itself only while you are not busy poking it.
+  if (isOnEmber(x, y)) return performance.now() - lastPokeMs > 1500 ? { ember: true } : null;
   const u = unitAt(x, y);
   if (u) return { unit: u.type };
   const b = buildingAt(x, y);
@@ -283,6 +285,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (isOnEmber(p.x, p.y)) {
+    showThing(null); // no tooltip while poking
     playerPoke(p.x, p.y);
     holdPos = p;
     stopHold();

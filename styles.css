@@ -168,6 +168,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .goal-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(47, 41, 66, 0.8); }
 .goal-fill { display: block; height: 100%; width: 0; background: var(--st-progress); transition: width 0.25s linear; }
 
+/* Thaw celebration: a banner over the valley (the canvas adds a light burst and rising motes). */
+#thaw-banner { position: absolute; left: 50%; top: 34%; z-index: 4; transform: translate(-50%, -50%) scale(0.9); opacity: 0; transition: opacity 0.5s ease, transform 0.7s cubic-bezier(0.2, 1.5, 0.4, 1); text-align: center; pointer-events: none; white-space: nowrap; }
+#thaw-banner.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.tb-kicker { font-size: var(--fs-sm); font-weight: 800; letter-spacing: 0.24em; text-transform: uppercase; color: var(--ember2); text-shadow: 0 1px 2px #000; }
+.tb-name { font-size: clamp(24px, 4.4vw, 46px); font-weight: 800; color: #fff4d6; letter-spacing: 0.02em; text-shadow: 0 0 22px rgba(255, 170, 70, 0.85), 0 0 4px rgba(255, 140, 50, 0.9), 0 2px 0 #1a0e06; margin: 2px 0 4px; }
+.tb-sub { font-size: var(--fs-md); color: #f3e7d0; text-shadow: 0 1px 2px #000, 0 0 6px #000; }
+.bar.thawed { animation: thawglow 1.6s ease-out; }
+@keyframes thawglow { 0% { box-shadow: 0 0 0 2px #ffe9a8, 0 0 24px 6px rgba(255, 190, 90, 0.9); } 100% { box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent; } }
+/* Newly unlocked things light up: a tab you haven't opened yet, and the Rekindle button when it first appears. */
+.tab.fresh { color: var(--ember2); text-shadow: 0 0 8px rgba(255, 180, 90, 0.7); }
+#tab-stars.fresh { color: var(--star); text-shadow: 0 0 10px rgba(185, 198, 255, 0.9); }
+.rekindle-quick.arrive { animation: arrive 0.9s ease-in-out 4; }
+@keyframes arrive { 0%, 100% { box-shadow: 0 0 0 0 rgba(185, 198, 255, 0); } 50% { box-shadow: 0 0 0 3px rgba(185, 198, 255, 0.9), 0 0 22px 4px rgba(185, 198, 255, 0.8); } }
+
 /* Valley tooltip (hover a Nub or building; tap a Nub on touch) and Nub portraits. */
 #tip { position: absolute; z-index: 5; max-width: 260px; padding: var(--sp-4) var(--sp-5); background: rgba(16, 12, 24, 0.94); border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.4; color: var(--text); pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: var(--sp-2); }
 #tip[hidden] { display: none; }

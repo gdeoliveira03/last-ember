@@ -79,7 +79,7 @@ export const BUILDINGS = {
     unit: 'Bonker',
     units: 'Bonkers',
     x: 588,
-    desc: 'Bonkers run at the Ember and headbutt it, knocking cinders loose. They hit harder while the Ember is chilled.',
+    desc: 'Bonkers run at the Ember and headbutt it, knocking cinders loose.',
     unlock: {},
     buildCost: 0,
     hire: { base: 10, growth: 1.3 },
@@ -105,7 +105,7 @@ export const BUILDINGS = {
     upgrades: [
       { id: 'baskets', name: 'Bigger Baskets', base: 20, growth: 1.6, max: [8, 4], desc: 'Haulers carry more per trip.' },
       { id: 'feet', name: 'Quick Feet', base: 60, growth: 2.2, max: [3, 1], maxAbs: 10, desc: 'Haulers walk 12% faster.' },
-      { id: 'foreman', name: "Foreman's Whistle", base: 250, growth: 1, max: [1, 0], desc: 'Lets collectors (Haulers, Kiters, Diggers) wait until the heap is as full as you choose. Cinders left on the heap burn into Warmth, so waiting trades spending money for faster Thaws.' },
+      { id: 'foreman', name: "Foreman's Whistle", base: 250, growth: 1, max: [1, 0], desc: 'Lets your collectors wait until the heap is as full as you choose. Cinders left on the heap burn into Warmth, so waiting trades spending money for faster Thaws.' },
       { id: 'sleds', name: 'Sleds', base: 5000, growth: 1, max: [1, 0], req: 2, desc: 'Haulers get back to the heap 60% faster.' },
     ],
     kinship: [
