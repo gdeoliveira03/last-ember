@@ -2,7 +2,7 @@
 // dynamic bits (text, disabled state) at ~8 Hz.
 import {
   BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW,
-  BUFFS, NUBS_PER_BURROW, thawThreshold, UNIT_TYPES,
+  BUFFS, NUBS_PER_BURROW, MAX_BURROWS, thawThreshold, UNIT_TYPES,
 } from '../config.js';
 import * as E from '../sim/economy.js';
 import { computeStats, getStats, idleNubs, totalNubs, kin } from '../sim/stats.js';
@@ -82,6 +82,36 @@ function effectPair(S, b, id) {
   if (lv) S.b[b].up[id] = lv;
   else delete S.b[b].up[id];
   return `${e[1](cur)} → ${e[1](next)}`;
+}
+
+function effectNow(S, id) {
+  const e = EFFECT[id];
+  return e ? e[1](getStats(S)[e[0]]) : null;
+}
+
+// ------------------------------------------------------------------ buy-row states
+// ready   can buy now                                  (gold)
+// saving  only short of currency: progress + ETA        (muted, progress bar)
+// maxed   nothing left to buy                           (MAX/OWNED badge, green)
+// locked  waiting on a Thaw / unlock requirement        (muted, 🔒)
+// blocked something the player can fix, e.g. no idle Nub (salmon)
+function buyState(r, isMax) {
+  if (r.ok) return 'ready';
+  if (isMax) return 'maxed';
+  if (/^Not enough/.test(r.reason)) return 'saving';
+  if (/Thaw|Unlock/i.test(r.reason)) return 'locked';
+  return 'blocked';
+}
+
+function savingText(missing, w, fill) {
+  // Heartcoals / Starlight arrive in steps: a % or ETA would be noise.
+  if (w.unit) return `Need ${fmt(Math.max(0, missing))} more ${w.unit}${w.unit === '♦' ? ' · +1 per Thaw' : ''}`;
+  const pct = fmtPct(Math.min(fill, 0.99));
+  if (w.rate > 0) {
+    const eta = missing / w.rate;
+    if (eta < 100 * 3600) return `${pct} · ~${fmtTime(Math.max(1, eta))}`;
+  }
+  return `${pct} · need ${fmt(Math.max(0, missing))} more`;
 }
 
 // ------------------------------------------------------------------ hints
@@ -257,25 +287,73 @@ export class UI {
     this.updateHint();
   }
 
-  // a buy button with live cost/state
-  buyButton({ label, cost, check, onBuy, extra }) {
+  // What the player has of each currency, and how fast it grows (per second; 0 if it
+  // only arrives in steps).
+  wallet(currency) {
+    const S = this.S;
+    if (currency === 'heartcoals') return { have: S.heartcoals, rate: 0, unit: '♦' };
+    if (currency === 'starlight') return { have: S.meta.starlight, rate: 0, unit: '✦' };
+    return { have: S.cinders, rate: S.rate.cps, unit: '' };
+  }
+
+  /**
+   * A buy row with live cost and one of five states (see BUY_STATE). The row always has
+   * the same three lines, so its height never changes as affordability flips.
+   *   price()  numeric cost in `currency`, for progress + time-to-afford (optional)
+   *   maxed()  true when there is nothing left to buy here (optional)
+   */
+  buyButton({ label, cost, check, onBuy, extra, price, maxed, maxedLabel = 'MAX', currency = 'cinders' }) {
     const name = h('span', { class: 'b-name' });
     const costEl = h('span', { class: 'b-cost' });
+    const badge = h('span', { class: 'b-badge', hidden: true });
     const why = h('span', { class: 'b-why' });
     const ex = h('span', { class: 'b-extra' });
+    const prog = h('span', { class: 'b-prog', 'aria-hidden': 'true' });
     const btn = h('button', { class: 'buy', onclick: () => {
       const r = onBuy();
       if (r && !r.ok) this.o.audio.error();
       this.update();
-    } }, h('span', { class: 'b-top' }, name, costEl), ex, why);
+    } }, h('span', { class: 'b-top' }, name, costEl, badge), ex, why, prog);
+    let state = '';
     this.updaters.push(() => {
       setText(name, typeof label === 'function' ? label() : label);
-      const c = cost();
-      setText(costEl, c == null ? '' : c);
       const r = check();
+      const isMax = !r.ok && !!maxed && maxed();
+      const next = buyState(r, isMax);
+      if (next !== state) {
+        if (state) btn.classList.remove(state);
+        btn.classList.add(next);
+        state = next;
+      }
       btn.disabled = !r.ok;
-      btn.classList.toggle('affordable', r.ok);
-      setText(why, r.ok ? '' : r.reason);
+      costEl.hidden = isMax;
+      badge.hidden = !isMax;
+      if (isMax) setText(badge, maxedLabel);
+      else {
+        const c = cost();
+        setText(costEl, c == null ? '' : c);
+      }
+      let status = '';
+      let fill = 0;
+      if (next === 'saving' && price) {
+        const w = this.wallet(currency);
+        const p = price();
+        fill = p > 0 ? Math.min(1, w.have / p) : 0;
+        status = savingText(p - w.have, w, fill);
+      } else if (next === 'maxed') {
+        status = /next Thaw/.test(r.reason) ? 'Cap rises at the next Thaw' : '';
+      } else if (next === 'locked') {
+        status = `🔒 ${r.reason}`;
+      } else if (next === 'blocked') {
+        status = r.reason;
+      }
+      setText(why, status);
+      why.className = `b-why${next === 'blocked' ? ' blocked' : ''}`;
+      const wpct = `${(fill * 100).toFixed(1)}%`;
+      if (prog._w !== wpct) {
+        prog._w = wpct;
+        prog.style.width = wpct;
+      }
       setText(ex, extra ? extra() : '');
     });
     return btn;
@@ -320,12 +398,15 @@ export class UI {
     const card = h('div', { class: 'card', id: 'card-hoard' });
     const title = h('div', { class: 'card-title' }, h('span', {}, 'Hoard & Burrows'));
     const info = h('p', { class: 'muted' });
-    this.updaters.push(() => setText(info, `${S.burrows} Burrows house ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: +${fmtPct(this.st.huddle - 1)} to all Nub work. Cinder value ×${fmt(this.st.valuePerPiece)}.`));
+    this.updaters.push(() => setText(info, `${S.burrows} Burrow${S.burrows === 1 ? '' : 's'} house ${totalNubs(S)} Nubs (${idleNubs(S)} idle). Huddle: +${fmtPct(this.st.huddle - 1)} to all Nub work. Cinder value ×${fmt(this.st.valuePerPiece)}.`));
     card.append(title, info);
     const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : this.buyN);
     card.append(this.buyButton({
       label: () => `Dig Burrow${n() > 1 ? ` ×${n()}` : ''} (+${NUBS_PER_BURROW * n()} Nubs)`,
       cost: () => `${fmt(E.burrowCostN(S, n()))}`,
+      price: () => E.burrowCostN(S, n()),
+      maxed: () => S.burrows >= MAX_BURROWS,
+      maxedLabel: 'FULL',
       check: () => E.checkBurrow(S, n()),
       onBuy: () => E.buildBurrow(S, n()),
     }));
@@ -364,11 +445,22 @@ export class UI {
         const lv = S.b[b].up[u.id] || 0;
         return lv >= E.upgradeMax(S, u) ? '' : fmt(E.upgradeCost(u, lv));
       },
+      price: () => E.upgradeCost(u, S.b[b].up[u.id] || 0),
+      maxed: () => {
+        const max = E.upgradeMax(S, u);
+        return max > 0 && (S.b[b].up[u.id] || 0) >= max;
+      },
       check: () => E.checkUpgrade(S, b, u.id),
       onBuy: () => E.buyUpgrade(S, b, u.id),
       extra: () => {
-        const pair = S.b[b].built && E.upgradeMax(S, u) > (S.b[b].up[u.id] || 0) ? effectPair(S, b, u.id) : null;
-        return pair ? `${u.desc}  ${pair}` : u.desc;
+        if (!S.b[b].built) return u.desc;
+        const lv = S.b[b].up[u.id] || 0;
+        if (E.upgradeMax(S, u) > lv) {
+          const pair = effectPair(S, b, u.id);
+          return pair ? `${u.desc}  ${pair}` : u.desc;
+        }
+        const now = lv > 0 ? effectNow(S, u.id) : null;
+        return now ? `${u.desc}  Now ${now}` : u.desc;
       },
     });
   }
@@ -377,11 +469,12 @@ export class UI {
     const S = this.S;
     const def = BUILDINGS[b];
     return h('div', { class: 'card new', id: `card-${b}` },
-      h('div', { class: 'card-title' }, def.name),
+      h('div', { class: 'card-title' }, h('span', {}, def.name), h('span', { class: 'tag-new' }, 'NEW')),
       h('p', { class: 'muted' }, def.desc),
       this.buyButton({
         label: `Build ${def.name}`,
         cost: () => fmt(def.buildCost),
+        price: () => def.buildCost,
         check: () => E.checkBuild(S, b),
         onBuy: () => E.build(S, b),
       }));
@@ -402,6 +495,7 @@ export class UI {
     card.append(this.buyButton({
       label: () => `Hire ${def.unit}${n() > 1 ? ` ×${n()}` : ''}`,
       cost: () => `${fmt(E.hireCostN(S, b, n()))} + ${n()} Nub${n() > 1 ? 's' : ''}`,
+      price: () => E.hireCostN(S, b, n()),
       check: () => E.checkHire(S, b, n()),
       onBuy: () => E.hire(S, b, n()),
     }));
@@ -440,6 +534,7 @@ export class UI {
       this.buyButton({
         label: 'Build the Sunspire',
         cost: () => fmt(SUNSPIRE_COST),
+        price: () => SUNSPIRE_COST,
         check: () => E.checkSunspire(S),
         onBuy: () => E.buildSunspire(S),
       }));
@@ -457,15 +552,17 @@ export class UI {
         S.meta.perks.autohearth ? this.toggle('Hearth Keeper (auto re-buy)', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)) : null)));
     const grid = h('div', { class: 'grid' });
     for (const def of HEARTH) {
-      const b = this.buyButton({
-        label: () => `${S.hearth[def.id] ? '✓ ' : ''}${def.name}`,
-        cost: () => (S.hearth[def.id] ? 'owned' : `${def.cost} ♦`),
+      grid.append(this.buyButton({
+        label: def.name,
+        cost: () => `${def.cost} ♦`,
+        currency: 'heartcoals',
+        price: () => def.cost,
+        maxed: () => !!S.hearth[def.id],
+        maxedLabel: 'OWNED',
         check: () => E.checkHearth(S, def.id),
         onBuy: () => E.buyHearth(S, def.id),
         extra: () => def.desc,
-      });
-      this.updaters.push(() => b.classList.toggle('owned', !!S.hearth[def.id]));
-      grid.append(b);
+      }));
     }
     wrap.append(grid);
     return wrap;
@@ -501,15 +598,17 @@ export class UI {
           grid.append(h('div', { class: 'buy locked-perk' }, h('span', { class: 'b-top' }, h('span', { class: 'b-name' }, '???')), h('span', { class: 'b-why' }, `Reach Thaw ${def.req.best} to reveal`)));
           continue;
         }
-        const b = this.buyButton({
-          label: () => `${def.name}${def.max > 1 ? `  ${S.meta.perks[def.id] || 0}/${def.max}` : S.meta.perks[def.id] ? '  ✓' : ''}`,
-          cost: () => ((S.meta.perks[def.id] || 0) >= def.max ? 'owned' : `${E.perkCost(def, S.meta.perks[def.id] || 0)} ✦`),
+        grid.append(this.buyButton({
+          label: () => `${def.name}${def.max > 1 ? `  ${S.meta.perks[def.id] || 0}/${def.max}` : ''}`,
+          cost: () => `${E.perkCost(def, S.meta.perks[def.id] || 0)} ✦`,
+          currency: 'starlight',
+          price: () => E.perkCost(def, S.meta.perks[def.id] || 0),
+          maxed: () => (S.meta.perks[def.id] || 0) >= def.max,
+          maxedLabel: def.max > 1 ? 'MAX' : 'OWNED',
           check: () => E.checkPerk(S, def.id),
           onBuy: () => E.buyPerk(S, def.id),
           extra: () => def.desc,
-        });
-        this.updaters.push(() => b.classList.toggle('owned', (S.meta.perks[def.id] || 0) >= def.max));
-        grid.append(b);
+        }));
       }
       wrap.append(h('div', { class: 'card-title section' }, title), grid);
     }
