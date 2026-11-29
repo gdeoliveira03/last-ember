@@ -2,12 +2,13 @@
 // Both the browser loop and the headless bot call tick().
 import { AUTO_SPEND_FRAC, AUTO_POKE_RATE, BUILDINGS, UNIT_TYPES, EMBER_X, EMBER_Y, EMBER_R } from '../config.js';
 import { step, poke, clickSunmote } from './world.js';
-import { idleNubs } from './stats.js';
+import { idleNubs, activePerks } from './stats.js';
+import { checkAchievements } from './achievements.js';
 import { rand } from './rng.js';
 import * as E from './economy.js';
 
 export function tick(S, dt) {
-  const P = S.meta.perks;
+  const P = activePerks(S);
   const A = S.meta.auto;
   if (P.autopoke && A.poke) {
     S._pokeT = (S._pokeT || 0) + dt;
@@ -24,6 +25,7 @@ export function tick(S, dt) {
   S._autoT = (S._autoT || 0) + dt;
   if (S._autoT >= 1) {
     S._autoT = 0;
+    checkAchievements(S);
     runAutomation(S);
   }
 }
@@ -40,7 +42,7 @@ function autoPoke(S, x, y) {
 }
 
 export function runAutomation(S) {
-  const P = S.meta.perks;
+  const P = activePerks(S);
   const A = S.meta.auto;
   if (S.ended) return;
   E.autoHearth(S);

@@ -1,12 +1,13 @@
 // DOM user interface. Builds each tab once per "structure signature" and updates the
 // dynamic bits (text, disabled state) at ~8 Hz.
 import {
-  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX,
-  BUFFS, NUBS_PER_BURROW, MAX_BURROWS, thawThreshold, UNIT_TYPES,
+  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX, CHALLENGES,
+  BUFFS, NUBS_PER_BURROW, UNIT_TYPES,
 } from '../config.js';
 import * as E from '../sim/economy.js';
-import { computeStats, getStats, idleNubs, totalNubs, kin } from '../sim/stats.js';
-import { heapFill } from '../sim/world.js';
+import { computeStats, getStats, idleNubs, totalNubs, kin, activePerks } from '../sim/stats.js';
+import { ACHIEVEMENTS } from '../sim/achievements.js';
+import { heapFill, thawNeed } from '../sim/world.js';
 import { fmt, fmtInt, fmtPct, fmtTime, fmtClock, setNumberMode } from './format.js';
 import { unitIcon } from '../render/sprites.js';
 
@@ -264,7 +265,7 @@ function savingText(missing, w, fill) {
 
 // ------------------------------------------------------------------ hints
 const HINTS = [
-  { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || S.meta.perks.autopoke },
+  { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || activePerks(S).autopoke },
   { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
   { id: 'hire', text: 'Hire a Bonker (Village tab, under Strikers) to strike the Ember for you.', when: (S) => S.cinders >= 10, done: (S) => S.b.bonk.count > 0 },
   { id: 'whois', text: 'Not sure who is who? Hover over a Nub or a building in the valley (tap on phones). Hovering a building in the Village marks its Nubs.', when: (S) => new Set(S.units.map((u) => u.type)).size >= 2, done: (S, t) => t > 16 },
@@ -393,10 +394,11 @@ export class UI {
     setText(el.cinders, `${fmt(S.cinders)} cinders`);
     setText(el.cps, `+${fmt(S.rate.cps)}/s`);
     const th = S.thaw;
-    setText(el.thawNow, `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]}`);
+    const ch = S.challenge && CHALLENGES.find((c) => c.id === S.challenge);
+    setText(el.thawNow, `Thaw ${th}/${MAX_THAW} · ${THAW_NAMES[th]}${ch ? ` · ${ch.name}` : ''}`);
     setText(el.thawNext, th >= MAX_THAW ? '' : ` → ${THAW_NAMES[th + 1]}`);
     if (th < MAX_THAW) {
-      const need = thawThreshold(th);
+      const need = thawNeed(S);
       const f = Math.min(1, S.warmth / need);
       el.warmFill.style.width = `${(f * 100).toFixed(2)}%`;
       const eta = S.rate.wps > 0 ? (need - S.warmth) / S.rate.wps : Infinity;
@@ -475,7 +477,7 @@ export class UI {
 
   signature() {
     const S = this.S;
-    const parts = [this.tab, this.vopen, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
+    const parts = [this.tab, this.vopen, S.challenge, S.meta.finishedAt > 0 ? 1 : 0, S.thaw, S.ended ? 1 : 0, S.meta.bestThaw, Object.keys(S.meta.perks).join(','), this.buyN];
     for (const b of BUILDING_ORDER) parts.push(S.b[b].built ? 1 : 0, E.isUnlocked(S, b) ? 1 : 0);
     parts.push(S.b.haul.up.foreman ? 1 : 0, this.visibleTabs().length, S.settings.numbers);
     return parts.join('|');
@@ -671,7 +673,7 @@ export class UI {
   // Upgrades in this building the player could buy right now (0 when automation buys them).
   upgradesReady(b) {
     const S = this.S;
-    if (S.meta.perks.autoup && E.autoOn(S, 'up', b)) return 0;
+    if (activePerks(S).autoup && E.autoOn(S, 'up', b)) return 0;
     return BUILDINGS[b].upgrades.filter((u) => E.checkUpgrade(S, b, u.id).ok).length;
   }
 
@@ -775,7 +777,7 @@ export class UI {
   // Every automation switch in one place (per-Nub switches stay in each row for fine control).
   autoHub() {
     const S = this.S;
-    const P = S.meta.perks;
+    const P = activePerks(S);
     const ALL_UP = Object.keys(BUILDINGS);
     const items = [];
     if (P.autopoke) items.push(['Poking Pal', () => E.autoOn(S, 'poke'), (v) => E.setAuto(S, 'poke', null, v)]);
@@ -807,11 +809,11 @@ export class UI {
     const info = h('span', { class: 'nb-info' });
     const sub = h('span', { class: 'nb-sub' });
     // ×10/×100 stop at the hillside's limit rather than refusing outright.
-    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows)));
+    const n = () => (this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, E.burrowCap(S) - S.burrows)));
     const dig = this.actButton({
       name: 'Burrows',
-      label: () => (S.burrows >= MAX_BURROWS ? 'Hillside full' : `Dig Burrow${n() > 1 ? ` ×${n()}` : ''} · ${fmt(E.burrowCostN(S, n()))}`),
-      check: () => (S.burrows >= MAX_BURROWS ? { ok: false, code: E.MAX, reason: 'The hillside is full' } : E.checkBurrow(S, n())),
+      label: () => (S.burrows >= E.burrowCap(S) ? 'Hillside full' : `Dig Burrow${n() > 1 ? ` ×${n()}` : ''} · ${fmt(E.burrowCostN(S, n()))}`),
+      check: () => (S.burrows >= E.burrowCap(S) ? { ok: false, code: E.MAX, reason: 'The hillside is full' } : E.checkBurrow(S, n())),
       onBuy: () => E.buildBurrow(S, n()),
       price: () => E.burrowCostN(S, n()),
     });
@@ -867,7 +869,7 @@ export class UI {
       else {
         const nextKin = (def.kinship || []).find((m) => S.b[b].count < m.n);
         if (def.kinship) bits.push(nextKin ? `kin ${S.b[b].count}/${nextKin.n}` : 'kin ✓');
-        if (S.meta.perks.autohire && def.hire && E.autoOn(S, 'hire', b)) bits.push('auto');
+        if (activePerks(S).autohire && def.hire && E.autoOn(S, 'hire', b)) bits.push('auto');
         const ready = this.upgradesReady(b);
         if (ready) bits.push(`${ready} ready`);
       }
@@ -931,7 +933,7 @@ export class UI {
       setText(next, `Next hire: ${hireDelta(S, b, n())}`);
     });
     body.append(line, next);
-    if (!(S.meta.perks.autoup && E.autoOn(S, 'up', b))) body.append(h('div', { class: 'buyall' }, this.buyAllButton(b)));
+    if (!(activePerks(S).autoup && E.autoOn(S, 'up', b))) body.append(h('div', { class: 'buyall' }, this.buyAllButton(b)));
     for (const u of def.upgrades) body.append(this.upgradeRow(b, u));
     if (def.kinship) {
       const kl = h('ul', { class: 'kinship' });
@@ -948,8 +950,8 @@ export class UI {
       body.append(h('div', { class: 'kin-title' }, 'Kinship · bonuses for having many'), kl);
     }
     const autos = h('div', { class: 'controls' });
-    if (S.meta.perks.autohire) autos.append(this.toggle('Auto-hire', () => E.autoOn(S, 'hire', b), (v) => E.setAuto(S, 'hire', b, v)));
-    if (S.meta.perks.autoup) autos.append(this.toggle('Auto-upgrade', () => E.autoOn(S, 'up', b), (v) => E.setAuto(S, 'up', b, v)));
+    if (activePerks(S).autohire) autos.append(this.toggle('Auto-hire', () => E.autoOn(S, 'hire', b), (v) => E.setAuto(S, 'hire', b, v)));
+    if (activePerks(S).autoup) autos.append(this.toggle('Auto-upgrade', () => E.autoOn(S, 'up', b), (v) => E.setAuto(S, 'up', b, v)));
     if (autos.childNodes.length) body.append(autos);
     return body;
   }
@@ -957,10 +959,10 @@ export class UI {
   hoardBody() {
     const S = this.S;
     const body = h('div', { class: 'rr-body', id: 'rb-hoard' }, h('p', { class: 'muted' }, BUILDINGS.hoard.desc));
-    if (!(S.meta.perks.autoup && E.autoOn(S, 'up', 'hoard'))) body.append(h('div', { class: 'buyall' }, this.buyAllButton('hoard')));
+    if (!(activePerks(S).autoup && E.autoOn(S, 'up', 'hoard'))) body.append(h('div', { class: 'buyall' }, this.buyAllButton('hoard')));
     for (const u of BUILDINGS.hoard.upgrades) body.append(this.upgradeRow('hoard', u));
     const ctl = h('div', { class: 'controls' });
-    if (S.meta.perks.autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
+    if (activePerks(S).autoup) ctl.append(this.toggle('Auto-upgrade Hoard', () => E.autoOn(S, 'up', 'hoard'), (v) => E.setAuto(S, 'up', 'hoard', v)));
     body.append(ctl);
     return body;
   }
@@ -971,7 +973,7 @@ export class UI {
   nextGoal() {
     const S = this.S;
     if (S.ended) return null;
-    const warm = S.thaw < MAX_THAW ? Math.min(1, S.warmth / thawThreshold(S.thaw)) : 1;
+    const warm = S.thaw < MAX_THAW ? Math.min(1, S.warmth / thawNeed(S)) : 1;
     for (const b of BUILDING_ORDER) {
       const def = BUILDINGS[b];
       if (b === 'hoard' || S.b[b].built || !E.isUnlocked(S, b)) continue;
@@ -1107,7 +1109,7 @@ export class UI {
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '♦ The Hearth'), top,
       h('div', { class: 'row' },
         h('button', { class: 'btn', onclick: () => { E.respecHearth(S); this.update(); } }, 'Respec (refund all)'),
-        S.meta.perks.autohearth ? this.toggle('Hearth Keeper (auto re-buy)', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)) : null)));
+        activePerks(S).autohearth ? this.toggle('Hearth Keeper (auto re-buy)', () => E.autoOn(S, 'hearth'), (v) => E.setAuto(S, 'hearth', null, v)) : null)));
     const grid = h('div', { class: 'grid' });
     // Items that help a Nub you have come first, then ones for Nubs you haven't hired yet, then
     // ones you haven't discovered. Each says which Nub it is for.
@@ -1142,6 +1144,40 @@ export class UI {
   }
 
   // -------------------------------------------------------------- stars (prestige)
+  // Challenge winters, open after the first finish: one changed rule, finish by reaching Thaw 10.
+  challengesCard() {
+    const S = this.S;
+    const cur = S.challenge && CHALLENGES.find((c) => c.id === S.challenge);
+    const card = h('div', { class: 'card challenges' }, h('div', { class: 'card-title' }, '❄ Challenges'),
+      h('p', { class: 'muted' }, cur
+        ? `This winter: ${cur.name}. ${cur.desc} Reach Thaw ${MAX_THAW} to finish it, or Rekindle to return to a normal winter.`
+        : `Start a new winter with one rule changed. Reach Thaw ${MAX_THAW} to finish it. Starting one works like a Rekindle.`));
+    for (const c of CHALLENGES) {
+      const done = !!S.meta.challenges[c.id];
+      const here = S.challenge === c.id;
+      card.append(h('div', { class: `ch-row${done ? ' done' : ''}` },
+        h('div', { class: 'ch-txt' }, h('b', {}, `${done ? '✓ ' : ''}${c.name}`), h('span', { class: 'muted' }, c.desc)),
+        here ? h('span', { class: 'ch-now' }, 'Now')
+          : h('button', { class: 'btn small', type: 'button', onclick: () => this.confirmChallenge(c) }, done ? 'Again' : 'Start')));
+    }
+    return card;
+  }
+
+  confirmChallenge(c) {
+    const S = this.S;
+    const gain = E.checkRekindle(S).ok ? E.rekindleGain(S) : 0;
+    this.modal(`Start ${c.name}?`, h('div', {},
+      h('p', {}, c.desc),
+      h('p', { class: 'muted' }, `This ends your current winter like a Rekindle${gain ? ` (+${gain} ✦ for Thaw ${S.thaw})` : ''}. You keep Starlight, perks, achievements and stats.`)), [
+      { label: 'Cancel' },
+      { label: `Start ${c.name}`, primary: true, onClick: () => {
+        E.startChallenge(S, c.id);
+        this.sig = '';
+        this.update(true);
+      } },
+    ]);
+  }
+
   // Plain numbers for the Rekindle decision: what you get now, what waiting one Thaw gives and
   // roughly how long that takes, and what the Starlight would buy.
   rekindleText() {
@@ -1151,7 +1187,7 @@ export class UI {
     const gain = E.rekindleGain(S);
     let wait = '';
     if (S.thaw < MAX_THAW) {
-      const eta = S.rate.wps > 0 ? (thawThreshold(S.thaw) - S.warmth) / S.rate.wps : Infinity;
+      const eta = S.rate.wps > 0 ? (thawNeed(S) - S.warmth) / S.rate.wps : Infinity;
       const when = Number.isFinite(eta) && eta < 360000 ? `, about ${fmtTime(Math.max(1, eta))} away` : '';
       wait = ` Waiting for Thaw ${S.thaw + 1}: +${E.rekindleGain({ thaw: S.thaw + 1 })} ✦${when}.`;
     }
@@ -1181,6 +1217,7 @@ export class UI {
       setText(btn, ok.ok ? `Rekindle now: +${E.rekindleGain(S)} ✦` : ok.reason);
       setText(info, this.rekindleText());
     });
+    if (S.meta.finishedAt > 0) wrap.append(this.challengesCard());
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, '✦ Rekindle'),
       h('p', { class: 'muted' }, 'Start a new winter. You lose cinders, units, Burrows, upgrades, buildings, Thaws and Hearth choices. You keep Starlight, Constellation perks, stats and settings.'),
       info, btn));
@@ -1264,7 +1301,7 @@ export class UI {
       dl.append(h('dt', {}, k), dd);
     }
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Statistics'), dl));
-    wrap.append(this.splitCard(), this.runsCard());
+    wrap.append(this.splitCard(), this.runsCard(), this.achievementsCard());
     const splits = h('ol', { class: 'splits' });
     this.updaters.push(() => {
       const n = S.stats.thawTimes.length + (S.ended ? 1 : 0);
@@ -1293,6 +1330,32 @@ export class UI {
       });
     });
     return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Where this run’s cinders went'), bar, legend);
+  }
+
+  // Achievements: earned ones with when; unearned ones only say what they are if that names
+  // nothing the player hasn't met (challenge ones stay hidden until the game is finished).
+  achievementsCard() {
+    const S = this.S;
+    const head = h('span', { class: 'count' });
+    const grid = h('ul', { class: 'ach' });
+    this.updaters.push(() => {
+      const got = S.meta.achievements;
+      const n = ACHIEVEMENTS.filter((a) => got[a.id] !== undefined).length;
+      const key = `${n}|${S.meta.finishedAt > 0}|${spoilKey}`;
+      setText(head, `${n} / ${ACHIEVEMENTS.length}`);
+      if (grid._k === key) return;
+      grid._k = key;
+      grid.replaceChildren(...ACHIEVEMENTS.map((a) => {
+        const when = got[a.id];
+        const earned = when !== undefined;
+        const hidden = !earned && ((a.challenge && !S.meta.finishedAt) || spoils(S, `${a.name} ${a.desc}`));
+        return h('li', { class: earned ? 'got' : '' },
+          h('span', { class: 'ach-ico', 'aria-hidden': 'true' }, earned ? '🏆' : '·'),
+          h('span', { class: 'ach-txt' }, h('b', {}, hidden ? '???' : a.name), h('span', {}, hidden ? 'Keep playing to find out.' : a.desc)),
+          h('span', { class: 'ach-when' }, earned ? fmtClock(when) : ''));
+      }));
+    });
+    return h('div', { class: 'card' }, h('div', { class: 'card-title' }, h('span', {}, 'Achievements'), head), grid);
   }
 
   // Every run so far: Thaw reached, how long it took, Starlight earned (older saves only kept times).
@@ -1418,7 +1481,7 @@ export class UI {
   // B key: dig Burrows in the current buy mode.
   digBurrowKey() {
     const S = this.S;
-    const n = this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, MAX_BURROWS - S.burrows));
+    const n = this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, E.burrowCap(S) - S.burrows));
     const r = E.buildBurrow(S, n);
     if (!r.ok) {
       this.o.audio.error();
@@ -1701,20 +1764,41 @@ export class UI {
     });
   }
 
+  // The epilogue: the story beat, the numbers, the run timeline, and what is left to do.
   showEnding() {
     const S = this.S;
-    const splits = S.stats.thawTimes.map((t, i) => h('li', {}, `Thaw ${i + 1}: ${fmtClock(t)}`));
+    const first = S.meta.finishedAt || S.ended?.playTime || S.stats.playTime;
+    const got = ACHIEVEMENTS.filter((a) => S.meta.achievements[a.id] !== undefined).length;
+    const stat = (k, v) => h('div', { class: 'ep-stat' }, h('span', {}, k), h('b', {}, v));
+    const runs = [];
+    S.meta.history.forEach((r, i) => runs.push(h('li', {}, `Run ${i + 1 + Math.max(0, S.meta.rekindles.length - S.meta.history.length)}: Thaw ${r.thaw} in ${fmtClock(r.sec)}, +${fmt(r.gain)} ✦`)));
+    runs.push(h('li', { class: 'gold' }, `Run ${S.meta.runs}: Sunspire in ${fmtClock((S.ended?.playTime ?? S.stats.playTime) - S.runStart)}`));
+    const left = [];
+    if (got < ACHIEVEMENTS.length) left.push(`${ACHIEVEMENTS.length - got} achievements to find (Stats tab)`);
+    const chLeft = CHALLENGES.filter((c) => !S.meta.challenges[c.id]).length;
+    if (chLeft) left.push(`${chLeft} challenge winters to try (Stars tab)`);
     this.modal('☀ The sun rises', h('div', { class: 'ending' },
-      h('p', {}, 'The Nubs threw the last ember back into the sky, and the valley is warm again. A new little ember has already tumbled into the meadow…'),
-      h('p', { class: 'big' }, `Finished in ${fmtClock(S.ended.playTime)} of play over ${S.meta.runs} run${S.meta.runs > 1 ? 's' : ''}.`),
-      h('ol', { class: 'splits' }, ...splits),
-      h('p', { class: 'muted' }, `Cinders earned: ${fmt(S.stats.lifetime)} · Pokes: ${fmtInt(S.stats.pokes)} · Sunmotes: ${fmtInt(S.stats.sunmotes)}`),
-      h('p', { class: 'muted' }, 'Thanks for playing! You can keep playing in the warm valley, or try for a faster time with a hard reset.')),
-    [{ label: 'Keep playing', primary: true }]);
+      h('p', {}, 'The Nubs threw the last Ember back into the sky, and the valley is warm again. A new little ember has already tumbled into the meadow…'),
+      h('p', { class: 'big' }, `Finished in ${fmtClock(first)} of play over ${Math.max(1, S.meta.rekindles.length + 1)} run${S.meta.rekindles.length ? 's' : ''}.`),
+      h('div', { class: 'ep-stats' },
+        stat('Cinders earned', fmt(S.stats.lifetime)),
+        stat('Starlight earned', `${fmt(S.meta.starlightEarned)} ✦`),
+        stat('Your pokes', fmtInt(S.stats.pokes)),
+        stat('Sunmotes caught', fmtInt(S.stats.sunmotes)),
+        stat('Achievements', `${got} / ${ACHIEVEMENTS.length}`),
+        stat('Offline time', fmtTime(S.stats.offlineTime))),
+      h('p', { class: 'ep-h' }, 'Your winters'),
+      h('ol', { class: 'splits' }, ...runs),
+      left.length ? h('p', {}, `Still to do: ${left.join(' · ')}. You can also keep playing here or start a new winter any time.`)
+        : h('p', {}, 'You found everything. Thank you for playing!')),
+    [{ label: 'Keep playing' }, { label: 'See challenges', primary: true, onClick: () => this.setTab('stars') }]);
   }
 
   handleEvents(events) {
     const S = this.S;
+    // Several achievements at once (e.g. the first load of an older save): one summary toast.
+    const achs = events.filter((e) => e.type === 'achievement');
+    if (achs.length > 2) this.toast(`🏆 ${achs.length} achievements earned. See them in the Stats tab.`, 'gold');
     for (const ev of events) {
       switch (ev.type) {
         case 'thaw': {
@@ -1744,9 +1828,22 @@ export class UI {
         case 'buff':
           this.toast(ev.id === 'windfall' ? `Sunmote: Windfall, +${fmt(ev.amount)} cinders!` : `Sunmote: ${BUFFS[ev.id].name}! ${BUFFS[ev.id].desc}`, 'gold');
           break;
-        case 'rekindle':
-          this.toast(`Rekindled: +${ev.gain} Starlight. A new winter begins.`, 'star');
+        case 'rekindle': {
+          const ch = ev.challenge && CHALLENGES.find((c) => c.id === ev.challenge);
+          this.toast(ch ? `${ch.name} begins: ${ch.desc} Reach Thaw ${MAX_THAW} to finish it.${ev.gain ? ` (+${ev.gain} ✦)` : ''}`
+            : `Rekindled: +${ev.gain} Starlight. A new winter begins.`, 'star');
           break;
+        }
+        case 'achievement': {
+          const a = achs.length <= 2 && ACHIEVEMENTS.find((x) => x.id === ev.id);
+          if (a) this.toast(`🏆 Achievement: ${a.name}. ${a.desc}`, 'gold');
+          break;
+        }
+        case 'challengeDone': {
+          const ch = CHALLENGES.find((c) => c.id === ev.id);
+          if (ch) this.toast(`Challenge complete: ${ch.name}! Rekindle any time to return to a normal winter.`, 'big');
+          break;
+        }
         case 'finale':
           setTimeout(() => this.showEnding(), 9000);
           break;
@@ -1856,7 +1953,7 @@ export class UI {
     if (this.pausedEl && !this.pausedEl.hidden) t = 'Paused · Last Ember';
     else if (S.ended) t = 'Spring · Last Ember';
     else if (S.thaw >= MAX_THAW) t = 'Spring · build the Sunspire · Last Ember';
-    else t = `Thaw ${S.thaw} · ${Math.floor(Math.min(0.999, S.warmth / thawThreshold(S.thaw)) * 100)}% · Last Ember`;
+    else t = `Thaw ${S.thaw} · ${Math.floor(Math.min(0.999, S.warmth / thawNeed(S)) * 100)}% · Last Ember`;
     if (document.title !== t) document.title = t;
   }
 

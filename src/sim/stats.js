@@ -21,8 +21,14 @@ export function kin(S, id) {
   return !!k && S.b[k.b].count >= k.n;
 }
 
+const NO_PERKS = Object.freeze({});
+/** The Stars perks in effect: none during the Bare Hands challenge (the owned ones are kept). */
+export function activePerks(S) {
+  return S.challenge === 'bare' ? NO_PERKS : S.meta.perks;
+}
+
 export function perk(S, id) {
-  return S.meta.perks[id] || 0;
+  return activePerks(S)[id] || 0;
 }
 
 export function hasBuff(S, id) {

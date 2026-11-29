@@ -2,9 +2,9 @@
 // Failed actions never mutate state.
 import {
   BUILDINGS, BURROW_COST, START_BURROWS, MAX_BURROWS, HEARTH, MAX_THAW, SUNSPIRE_COST,
-  NUBS_PER_BURROW, PERKS, REKINDLE_MIN_THAW, starlightFor, UNIT_TYPES, STOKE_MAX,
+  NUBS_PER_BURROW, PERKS, REKINDLE_MIN_THAW, starlightFor, UNIT_TYPES, STOKE_MAX, CHALLENGES, HAMLET_BURROWS,
 } from '../config.js';
-import { idleNubs } from './stats.js';
+import { idleNubs, activePerks } from './stats.js';
 import { spawnUnit, initTransient } from './world.js';
 import { createState } from './state.js';
 
@@ -83,10 +83,15 @@ export function burrowCostN(S, n) {
   return c;
 }
 
+/** How many Burrows the hillside fits (fewer in the Hamlet challenge). */
+export function burrowCap(S) {
+  return S.challenge === 'hamlet' ? HAMLET_BURROWS : MAX_BURROWS;
+}
+
 export function maxBurrows(S) {
   let c = 0;
   let n = 0;
-  while (S.burrows + n < MAX_BURROWS) {
+  while (S.burrows + n < burrowCap(S)) {
     const next = burrowCost(S, n);
     if (c + next > S.cinders) break;
     c += next;
@@ -223,7 +228,7 @@ export function buyUpgrade(S, b, id) {
 
 export function checkBurrow(S, n = 1) {
   if (n < 1) return fail('Nothing to build');
-  if (S.burrows + n > MAX_BURROWS) return fail('The hillside is full');
+  if (S.burrows + n > burrowCap(S)) return fail('The hillside is full');
   if (S.cinders < burrowCostN(S, n)) return fail('Not enough cinders', FUNDS);
   return OK;
 }
@@ -246,6 +251,7 @@ export function checkHearth(S, id) {
   if (!def) return fail('Unknown');
   if (S.thaw < 1) return fail('Unlocks at Thaw 1', LOCKED);
   if (S.hearth[id]) return fail('Owned', MAX);
+  if (S.challenge === 'frozen') return fail('Frozen Hearth: no Hearth upgrades this winter');
   if (def.req && S.thaw < def.req) return fail(`Unlocks at Thaw ${def.req}`, LOCKED);
   if (S.heartcoals < def.cost) return fail('Not enough Heartcoals', FUNDS);
   return OK;
@@ -297,6 +303,7 @@ export function buildSunspire(S) {
   if (!r.ok) return r;
   spend(S, SUNSPIRE_COST);
   S.ended = { playTime: S.stats.playTime, simTime: S.time };
+  if (!S.meta.finishedAt) S.meta.finishedAt = Math.max(1, S.stats.playTime); // 0 means "not finished"
   S.events.push({ type: 'finale' });
   return OK;
 }
@@ -358,7 +365,7 @@ export function rekindleGain(S) {
 }
 
 export function checkRekindle(S) {
-  if (S.ended) return fail('The sun is already rising');
+  // Allowed after the Sunspire too: the warm valley can always start a new winter.
   if (S.thaw < REKINDLE_MIN_THAW) return fail(`Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle`, LOCKED);
   return OK;
 }
@@ -371,7 +378,24 @@ export function checkRekindle(S) {
 export function rekindle(S) {
   const r = checkRekindle(S);
   if (!r.ok) return r;
-  const gain = rekindleGain(S);
+  return newWinter(S, rekindleGain(S), null);
+}
+
+/** Challenges open once the game has been finished. */
+export function checkChallenge(S, id) {
+  if (!CHALLENGES.some((c) => c.id === id)) return fail('Unknown challenge');
+  if (!S.meta.finishedAt) return fail('Build the Sunspire first', LOCKED);
+  return OK;
+}
+
+/** Start a challenge winter: like a Rekindle (Starlight for the current Thaw if it is 3+). */
+export function startChallenge(S, id) {
+  const r = checkChallenge(S, id);
+  if (!r.ok) return r;
+  return newWinter(S, checkRekindle(S).ok ? rekindleGain(S) : 0, id);
+}
+
+function newWinter(S, gain, challenge) {
   const meta = S.meta;
   meta.starlight += gain;
   meta.starlightEarned += gain;
@@ -390,14 +414,16 @@ export function rekindle(S) {
   for (const k of Object.keys(S)) delete S[k];
   Object.assign(S, fresh, keep);
   S.runStart = S.stats.playTime;
+  S.challenge = challenge;
   applyRunStartPerks(S, builtBefore);
+  S.burrows = Math.min(S.burrows, burrowCap(S));
   initTransient(S);
-  S.events.push({ type: 'rekindle', gain });
+  S.events.push({ type: 'rekindle', gain, challenge });
   return { ok: true, gain };
 }
 
 function applyRunStartPerks(S, builtBefore) {
-  const P = S.meta.perks;
+  const P = activePerks(S);
   S.burrows += 5 * (P.startnubs || 0);
   if (P.keepbuild) {
     for (const b of Object.keys(S.b)) if (builtBefore[b]) S.b[b].built = true;
@@ -414,7 +440,7 @@ function applyRunStartPerks(S, builtBefore) {
 
 /** Hearth Keeper: re-buy remembered Hearth upgrades in order while Heartcoals allow. */
 export function autoHearth(S) {
-  if (!S.meta.perks.autohearth || !S.meta.auto.hearth) return;
+  if (!activePerks(S).autohearth || !S.meta.auto.hearth) return;
   for (const id of S.meta.hearthMemory) {
     if (!S.hearth[id] && checkHearth(S, id).ok) buyHearth(S, id);
   }

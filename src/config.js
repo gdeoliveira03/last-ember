@@ -296,6 +296,17 @@ export const PERKS = [
   { id: 'headstart', name: 'Ember Memory', cat: 'start', cost: [40, 2.2], max: 3, req: { best: 5 }, desc: 'Each run starts one Thaw ahead, with that Thaw’s Heartcoal.' },
 ];
 
+// ---------------------------------------------------------------- challenges (after the first finish)
+// Each is a special new winter with one rule changed; reaching Thaw 10 completes it.
+export const CHALLENGES = [
+  { id: 'winter', name: 'Long Winter', desc: 'Every Thaw needs 3× the Warmth.' },
+  { id: 'frozen', name: 'Frozen Hearth', desc: 'No Hearth upgrades this winter.' },
+  { id: 'hamlet', name: 'Hamlet', desc: 'The hillside only fits 25 Burrows.' },
+  { id: 'bare', name: 'Bare Hands', desc: 'Your Stars perks, automation included, sleep this winter.' },
+];
+export const LONG_WINTER_MULT = 3;
+export const HAMLET_BURROWS = 25;
+
 // ---------------------------------------------------------------- thaw milestones (displayed)
 export const THAW_NAMES = [
   'Deep Frost', 'First Drip', 'Slush', 'Mud Season', 'Green Shoots', 'Meltwater',

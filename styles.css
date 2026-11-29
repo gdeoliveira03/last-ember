@@ -240,6 +240,25 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .buy.ready, .act.ready { box-shadow: inset 3px 0 0 var(--st-ready); }
 .act.blocked { border-style: dashed; border-color: var(--st-blocked); }
 
+/* Achievements (Stats) */
+.ach { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); max-height: 320px; overflow-y: auto; }
+.ach li { display: grid; grid-template-columns: 20px 1fr auto; gap: var(--sp-4); align-items: start; padding: var(--sp-2) 0; color: var(--muted); }
+.ach li.got { color: var(--text); }
+.ach-txt { display: flex; flex-direction: column; gap: 1px; }
+.ach-txt b { font-weight: 700; }
+.ach li.got .ach-txt b { color: #ffe9a8; }
+.ach-when { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--muted); }
+/* Challenges (Stars) */
+.ch-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+.ch-txt { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.ch-row.done .ch-txt b { color: var(--good); }
+.ch-now { font-size: var(--fs-xs); font-weight: 800; color: var(--star); letter-spacing: 0.06em; text-transform: uppercase; }
+/* Epilogue */
+.ep-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-6); margin: var(--sp-5) 0; }
+.ep-stat { display: flex; justify-content: space-between; gap: var(--sp-4); font-size: var(--fs-md); border-bottom: 1px solid var(--line); padding-bottom: var(--sp-2); }
+.ep-stat span { color: var(--muted); }
+.ep-h { margin: var(--sp-5) 0 var(--sp-2) !important; font-weight: 800; color: var(--ember2); }
+
 /* Another tab has the game */
 .paused { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(4, 2, 8, 0.82); }
 .paused[hidden] { display: none; }

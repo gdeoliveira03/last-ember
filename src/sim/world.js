@@ -2,7 +2,7 @@
 import {
   BUILDINGS, UNIT, UNIT_TYPES, GROUND, EMBER_X, EMBER_Y, EMBER_R, HEAP_X0, HEAP_X1, COL_W, NCOLS,
   HEAP_MAX_H, HOARD_X, GRAVITY, MAX_SPARKS, MAX_THAW, CHILL_DECAY, HEAT_YIELD, CRACK_MIN_HEAT,
-  CRACK_HEAT_COST, CRACK_MULT, SUNMOTE, BUFFS, OFFLINE_MIN_SEC, OFFLINE_MAX_SEC, POKE_HEAT,
+  CRACK_HEAT_COST, CRACK_MULT, SUNMOTE, BUFFS, OFFLINE_MIN_SEC, OFFLINE_MAX_SEC, POKE_HEAT, LONG_WINTER_MULT,
   thawThreshold,
 } from '../config.js';
 import { rand, randRange, randInt } from './rng.js';
@@ -682,6 +682,7 @@ function updateBalls(S, st, dt) {
         S.heat = Math.max(0, S.heat - CRACK_HEAT_COST);
         strike(S, st, cd, x, y, 'crack');
         S.events.push({ type: 'crack', x, y, dmg: cd });
+        S.stats.cracks++;
       }
       arr[i] = arr[arr.length - 1];
       arr.pop();
@@ -952,7 +953,7 @@ export function clickSunmote(S) {
     S.stats.lifetime += amount;
   } else if (id === 'blaze') {
     S.heat = 100;
-    if (S.thaw < MAX_THAW) S.warmth += thawThreshold(S.thaw) * 0.05;
+    if (S.thaw < MAX_THAW) S.warmth += thawNeed(S) * 0.05;
   }
   S.stats.sunmotes++;
   const pos = sunmotePos(S);
@@ -984,8 +985,13 @@ function updateRates(S, dt) {
   }
 }
 
+/** Warmth needed for the next Thaw (×3 in the Long Winter challenge). */
+export function thawNeed(S) {
+  return thawThreshold(S.thaw) * (S.challenge === 'winter' ? LONG_WINTER_MULT : 1);
+}
+
 function checkThaw(S) {
-  if (S.thaw < MAX_THAW && S.warmth >= thawThreshold(S.thaw)) doThaw(S);
+  if (S.thaw < MAX_THAW && S.warmth >= thawNeed(S)) doThaw(S);
 }
 
 export function doThaw(S) {
@@ -1006,6 +1012,10 @@ export function doThaw(S) {
   }
   S._dirty = true;
   S.events.push({ type: 'thaw', level: S.thaw, sunk: total });
+  if (S.thaw === MAX_THAW && S.challenge && !S.meta.challenges[S.challenge]) {
+    S.meta.challenges[S.challenge] = true;
+    S.events.push({ type: 'challengeDone', id: S.challenge });
+  }
 }
 
 export function applyOffline(S, elapsed) {
@@ -1023,11 +1033,11 @@ export function applyOffline(S, elapsed) {
   let warmGain = 0;
   let thawed = false;
   if (S.thaw < MAX_THAW && !S.ended) {
-    const need = Math.max(0, thawThreshold(S.thaw) - S.warmth);
+    const need = Math.max(0, thawNeed(S) - S.warmth);
     warmGain = Math.min(need, wps * sec * eff);
     S.warmth += warmGain;
-    if (S.warmth >= thawThreshold(S.thaw) - 1e-9) {
-      S.warmth = thawThreshold(S.thaw);
+    if (S.warmth >= thawNeed(S) - 1e-9) {
+      S.warmth = thawNeed(S);
       doThaw(S);
       thawed = true;
     }

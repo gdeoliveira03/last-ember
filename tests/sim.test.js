@@ -5,8 +5,9 @@ import {
   thawThreshold, MAX_THAW, SUNSPIRE_COST, HEARTH, PERKS, NUBS_PER_BURROW, starlightFor, UNIT_TYPES,
   BUILDINGS, MAX_SPARKS, OFFLINE_MAX_SEC, STOKE_MAX, SPILL_WARMTH, POKE_HEAT,
 } from '../src/config.js';
-import { createState } from '../src/sim/state.js';
-import { step, poke, clickSunmote, applyOffline, doThaw, inFlightPieces, carriedPieces, heapFill, deposit } from '../src/sim/world.js';
+import { createState, serialize, deserialize } from '../src/sim/state.js';
+import { step, poke, clickSunmote, applyOffline, doThaw, inFlightPieces, carriedPieces, heapFill, deposit, thawNeed } from '../src/sim/world.js';
+import { ACHIEVEMENTS } from '../src/sim/achievements.js';
 import { tick } from '../src/sim/game.js';
 import { getStats, idleNubs, totalNubs } from '../src/sim/stats.js';
 import * as E from '../src/sim/economy.js';
@@ -237,8 +238,68 @@ test('F6: Sunspire needs Thaw 10 and its cost; ends the game; play continues', (
   assert.ok(S.ended && S.ended.playTime >= 0);
   assert.ok(S.events.some((e) => e.type === 'finale'));
   assert.equal(E.buildSunspire(S).ok, false);
-  assert.equal(E.rekindle(S).ok, false, 'no rekindle after the end');
+  assert.ok(S.meta.finishedAt > 0, 'first finish recorded');
   run(S, 2);
+  // After the end the valley can start a new winter, and challenges open.
+  assert.equal(E.rekindle(S).ok, true, 'rekindle allowed after the end');
+  assert.equal(S.ended, null);
+  assert.ok(S.meta.finishedAt > 0, 'finish is remembered');
+});
+
+test('Challenges: open after the finish; each rule applies; reaching Thaw 10 completes it', () => {
+  const S = createState(21);
+  assert.equal(E.startChallenge(S, 'winter').ok, false, 'locked before the first finish');
+  S.meta.finishedAt = 100;
+  assert.equal(E.startChallenge(S, 'nope').ok, false);
+  // Long Winter: 3x Warmth per Thaw
+  assert.equal(E.startChallenge(S, 'winter').ok, true);
+  assert.equal(S.challenge, 'winter');
+  assert.equal(thawNeed(S), thawThreshold(0) * 3);
+  // Frozen Hearth
+  E.startChallenge(S, 'frozen');
+  S.thaw = 3;
+  S.heartcoals = 5;
+  assert.equal(E.checkHearth(S, 'deep').ok, false);
+  // Hamlet: Burrow cap 25, even with Old Friends
+  S.meta.perks.startnubs = 5;
+  E.startChallenge(S, 'hamlet');
+  assert.equal(S.burrows <= 25, true);
+  S.cinders = 1e30;
+  while (E.buildBurrow(S).ok);
+  assert.equal(S.burrows, 25);
+  // Bare Hands: perks sleep (stats and automation), but stay owned
+  S.meta.perks.dmg = 4;
+  S.meta.perks.autopoke = 1;
+  E.startChallenge(S, 'bare');
+  assert.equal(getStats(S).dmgMult, 1);
+  assert.equal(S.meta.perks.dmg, 4, 'still owned');
+  for (let i = 0; i < 120; i++) tick(S, 1 / 60);
+  assert.equal(S.stats.pokes, 0);
+  // completion: reaching Thaw 10 marks it done and awards the achievement
+  S.thaw = 9;
+  doThaw(S);
+  assert.equal(S.meta.challenges.bare, true);
+  for (let i = 0; i < 61; i++) tick(S, 1 / 60);
+  assert.ok(S.meta.achievements.ch_bare !== undefined);
+  // a normal Rekindle ends the challenge
+  S.thaw = 4;
+  E.rekindle(S);
+  assert.equal(S.challenge, null);
+  assert.equal(getStats(S).dmgMult > 1, true, 'perks back');
+});
+
+test('Achievements: earned once with play time, kept in meta, survive save/load', () => {
+  const S = createState(22);
+  S.stats.playTime = 42;
+  poke(S, 120, 262);
+  for (let i = 0; i < 61; i++) tick(S, 1 / 60);
+  assert.ok(S.meta.achievements.first_poke >= 42);
+  const t = S.meta.achievements.first_poke;
+  for (let i = 0; i < 61; i++) tick(S, 1 / 60);
+  assert.equal(S.meta.achievements.first_poke, t, 'not re-awarded');
+  const T = deserialize(JSON.parse(JSON.stringify(serialize(S))));
+  assert.equal(T.meta.achievements.first_poke, t);
+  assert.equal(Object.keys(T.meta.achievements).every((id) => ACHIEVEMENTS.some((a) => a.id === id)), true);
 });
 
 test('F8: offline progress', () => {

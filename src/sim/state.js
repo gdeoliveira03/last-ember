@@ -1,7 +1,8 @@
 // Game state creation and (de)serialisation. Only plain data is persisted; entities
 // (units, sparks, …) are transient and rebuilt from unit counts on load.
-import { BUILDINGS, BUILDING_ORDER, NCOLS, START_BURROWS, VERSION, HEARTH, MAX_THAW, MAX_BURROWS, NUBS_PER_BURROW, START_CINDERS, PERKS, STOKE_MAX } from '../config.js';
+import { BUILDINGS, BUILDING_ORDER, NCOLS, START_BURROWS, VERSION, HEARTH, MAX_THAW, MAX_BURROWS, NUBS_PER_BURROW, START_CINDERS, PERKS, STOKE_MAX, CHALLENGES } from '../config.js';
 import { initTransient, inFlightPieces, carriedPieces } from './world.js';
+import { ACHIEVEMENTS } from './achievements.js';
 
 export function defaultSettings() {
   return {
@@ -29,6 +30,9 @@ export function defaultMeta() {
     bestThaw: 0,
     rekindles: [], // playTime of each rekindle
     history: [], // finished runs: { thaw, sec, gain } (saves from before this field have fewer entries)
+    finishedAt: 0, // play time when the Sunspire was first built (0 = not yet)
+    challenges: {}, // challenge id -> true once completed
+    achievements: {}, // achievement id -> play time when earned
     hearthMemory: [], // Hearth ids owned at the last rekindle (for Hearth Keeper)
     auto: { poke: true, burrow: true, sun: true, hearth: true, hire: {}, up: {} },
   };
@@ -64,7 +68,7 @@ export function createState(seed = 12345) {
     acc: { spawned: 0, deposited: 0, burned: 0, lost: 0, sunk: 0 },
     stats: {
       playTime: 0, offlineTime: 0, offlineGained: 0, pokes: 0, lifetime: 0, spent: 0, damage: 0,
-      sunmotes: 0, thawTimes: [], maxCps: 0, purchases: 0, lastPurchaseAt: 0, startedAt: 0,
+      sunmotes: 0, thawTimes: [], maxCps: 0, purchases: 0, lastPurchaseAt: 0, startedAt: 0, cracks: 0,
     },
     rate: { t: 0, win: 0, winW: 0, cps: 0, wps: 0, n: 0 },
     settings: defaultSettings(),
@@ -72,6 +76,7 @@ export function createState(seed = 12345) {
     savedAt: 0,
     runStart: 0,
     meta: defaultMeta(),
+    challenge: null, // challenge id for this winter, or null
   };
   initTransient(S);
   return S;
@@ -108,6 +113,7 @@ export function serialize(S) {
     ended: S.ended ? { ...S.ended } : null,
     acc: { ...S.acc, lost: S.acc.lost + transit },
     stats: { ...S.stats, thawTimes: [...S.stats.thawTimes] },
+    challenge: S.challenge,
     rate: { ...S.rate },
     settings: { ...S.settings },
     hints: { ...S.hints },
@@ -118,6 +124,8 @@ export function serialize(S) {
       perks: { ...S.meta.perks },
       rekindles: [...S.meta.rekindles],
       history: S.meta.history.map((r) => ({ ...r })),
+      challenges: { ...S.meta.challenges },
+      achievements: { ...S.meta.achievements },
       hearthMemory: [...S.meta.hearthMemory],
       auto: { ...S.meta.auto, hire: { ...S.meta.auto.hire }, up: { ...S.meta.auto.up } },
     },
@@ -217,6 +225,9 @@ export function deserialize(data) {
   S.savedAt = num(data.savedAt, 0);
   S.runStart = Math.max(0, num(data.runStart, 0));
   S.meta = readMeta(data.meta);
+  S.challenge = CHALLENGES.some((c) => c.id === data.challenge) ? data.challenge : null;
+  // Saves from before finishedAt existed: a built Sunspire means the game was finished.
+  if (!S.meta.finishedAt && S.ended) S.meta.finishedAt = S.ended.playTime || 1;
   // Units must never exceed nubs; a unit count implies its building exists.
   const maxNubs = MAX_BURROWS * NUBS_PER_BURROW;
   let used = 0;
@@ -246,6 +257,11 @@ function readMeta(m) {
   meta.runs = clampInt(m.runs, 1, 1e6, 1);
   meta.bestThaw = clampInt(m.bestThaw, 0, MAX_THAW, 0);
   meta.rekindles = Array.isArray(m.rekindles) ? m.rekindles.map((x) => num(x)).slice(0, 1000) : [];
+  meta.finishedAt = Math.max(0, num(m.finishedAt));
+  if (m.challenges && typeof m.challenges === 'object') for (const c of CHALLENGES) if (m.challenges[c.id] === true) meta.challenges[c.id] = true;
+  if (m.achievements && typeof m.achievements === 'object') {
+    for (const a of ACHIEVEMENTS) if (typeof m.achievements[a.id] === 'number' && Number.isFinite(m.achievements[a.id])) meta.achievements[a.id] = Math.max(0, m.achievements[a.id]);
+  }
   meta.history = Array.isArray(m.history)
     ? m.history.filter((r) => r && typeof r === 'object').slice(-200).map((r) => ({ thaw: clampInt(r.thaw, 0, MAX_THAW, 0), sec: Math.max(0, num(r.sec)), gain: Math.max(0, Math.floor(num(r.gain))) }))
     : [];
