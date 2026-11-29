@@ -1210,7 +1210,7 @@ export class UI {
       ] },
       { title: 'Bring back the sun', body: [
         flow(`${MAX_THAW} Thaws`, 'Spring', '☀ Sunspire'),
-        p(`After ${MAX_THAW} Thaws it is spring. Build the Sunspire and throw the Ember back into the sky to finish the game (about 8 hours of focused play; the valley keeps working while you are away).`),
+        p(`After ${MAX_THAW} Thaws it is spring. Build the Sunspire and throw the Ember back into the sky to finish the game.`),
         p(`From Thaw ${REKINDLE_MIN_THAW} you can Rekindle: start a new winter and earn Starlight for permanent upgrades and automation. Each run goes faster than the last.`),
         p('Lost? The Next goal at the bottom of the valley always says what to aim for. Hover over any Nub to see what it does, and press ? or H to read this again.'),
       ] },
