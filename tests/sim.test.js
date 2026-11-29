@@ -128,6 +128,65 @@ test('Bulk upgrades: buyUpgradeN costs exactly the sum of single buys and never 
   assert.match(E.checkUpgradeN(B, 'bonk', 'double', 3).reason, /Thaw 2/);
 });
 
+test('Every refused action carries a reason code the UI can rely on', () => {
+  const S = createState(5);
+  S.cinders = 0;
+  const codes = new Set([E.FUNDS, E.LOCKED, E.MAX, E.BLOCKED]);
+  const is = (r, code, extra = {}) => {
+    assert.equal(r.ok, false);
+    assert.ok(codes.has(r.code), `unknown code ${r.code}`);
+    assert.equal(r.code, code, r.reason);
+    for (const [k, v] of Object.entries(extra)) assert.equal(r[k], v);
+  };
+  // buildings
+  is(E.checkBuild(S, 'kite'), E.LOCKED);
+  is(E.checkBuild(S, 'sling'), E.LOCKED); // lifetime unlock
+  S.stats.lifetime = 1e9;
+  is(E.checkBuild(S, 'sling'), E.FUNDS);
+  is(E.checkBuild(S, 'bonk'), E.BLOCKED); // already built
+  // hiring
+  is(E.checkHire(S, 'bonk'), E.FUNDS);
+  S.cinders = 1e9;
+  while (idleNubs(S) > 0) E.hire(S, 'bonk');
+  is(E.checkHire(S, 'bonk'), E.BLOCKED);
+  // upgrades
+  S.cinders = 0;
+  is(E.checkUpgrade(S, 'bonk', 'heads'), E.FUNDS);
+  is(E.checkUpgradeN(S, 'bonk', 'heads', 3), E.FUNDS);
+  is(E.checkUpgrade(S, 'bonk', 'double'), E.LOCKED);
+  is(E.checkUpgradeN(S, 'bonk', 'double', 3), E.LOCKED);
+  S.cinders = 1e30;
+  while (E.buyUpgrade(S, 'bonk', 'heads').ok);
+  is(E.checkUpgrade(S, 'bonk', 'heads'), E.MAX, { rises: true });
+  S.thaw = MAX_THAW;
+  while (E.buyUpgrade(S, 'bonk', 'legs').ok);
+  is(E.checkUpgrade(S, 'bonk', 'legs'), E.MAX, { rises: undefined }); // hard cap: no "rises" hint
+  S.thaw = 0;
+  // burrows
+  S.cinders = 0;
+  is(E.checkBurrow(S), E.FUNDS);
+  S.burrows = 1e6;
+  is(E.checkBurrow(S), E.BLOCKED);
+  // Hearth, Sunspire, perks, Rekindle
+  const h = HEARTH[0].id;
+  is(E.checkHearth(S, h), E.LOCKED);
+  S.thaw = 1;
+  S.heartcoals = 0;
+  is(E.checkHearth(S, h), E.FUNDS);
+  S.hearth[h] = 1;
+  is(E.checkHearth(S, h), E.MAX);
+  is(E.checkSunspire(S), E.LOCKED);
+  S.thaw = MAX_THAW;
+  is(E.checkSunspire(S), E.FUNDS);
+  S.thaw = 0;
+  is(E.checkRekindle(S), E.LOCKED);
+  S.meta.starlight = 0;
+  is(E.checkPerk(S, 'autopoke'), E.FUNDS);
+  is(E.checkPerk(S, 'headstart'), E.LOCKED);
+  S.meta.perks.autopoke = 1;
+  is(E.checkPerk(S, 'autopoke'), E.MAX);
+});
+
 test('F4: hiring consumes exactly one idle Nub; burrows add exactly 2', () => {
   const S = createState(3);
   S.cinders = 1e9;

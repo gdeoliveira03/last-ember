@@ -152,8 +152,8 @@ function effectNow(S, id) {
 function buyState(r, isMax) {
   if (r.ok) return 'ready';
   if (isMax) return 'maxed';
-  if (/^Not enough/.test(r.reason)) return 'saving';
-  if (/Thaw|Unlock/i.test(r.reason)) return 'locked';
+  if (r.code === E.FUNDS) return 'saving';
+  if (r.code === E.LOCKED) return 'locked';
   return 'blocked';
 }
 
@@ -478,7 +478,7 @@ export class UI {
       badge.hidden = !isMax;
       if (isMax) {
         setText(badge, maxedLabel);
-        badge.title = /next Thaw/.test(r.reason) ? 'Cap rises at the next Thaw' : '';
+        badge.title = r.rises ? 'Cap rises at the next Thaw' : '';
       }
       else {
         const c = cost();
@@ -492,7 +492,7 @@ export class UI {
         fill = p > 0 ? Math.min(1, w.have / p) : 0;
         status = savingText(p - w.have, w, fill);
       } else if (next === 'maxed') {
-        status = /next Thaw/.test(r.reason) ? 'Cap rises at the next Thaw' : '';
+        status = r.rises ? 'Cap rises at the next Thaw' : '';
       } else if (next === 'locked') {
         status = `🔒 ${r.reason}`;
       } else if (next === 'blocked') {

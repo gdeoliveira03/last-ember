@@ -1,4 +1,4 @@
-// Costs, requirements and purchase actions. Every action returns { ok, reason }.
+// Costs, requirements and purchase actions. Every action returns { ok, reason, code }.
 // Failed actions never mutate state.
 import {
   BUILDINGS, BURROW_COST, START_BURROWS, MAX_BURROWS, HEARTH, MAX_THAW, SUNSPIRE_COST,
@@ -8,7 +8,16 @@ import { idleNubs } from './stats.js';
 import { spawnUnit, initTransient } from './world.js';
 import { createState } from './state.js';
 
-const fail = (reason) => ({ ok: false, reason });
+// Failure codes (the UI keys off these, never the wording of `reason`):
+//   funds   only short of cinders / Heartcoals / Starlight
+//   locked  waiting on a Thaw or unlock requirement
+//   max     nothing left to buy (`rises: true` when the next Thaw raises the cap)
+//   blocked anything else (no idle Nub, hillside full, already built, unknown id…)
+export const FUNDS = 'funds';
+export const LOCKED = 'locked';
+export const MAX = 'max';
+export const BLOCKED = 'blocked';
+const fail = (reason, code = BLOCKED, extra) => ({ ok: false, reason, code, ...extra });
 const OK = { ok: true };
 
 export function upgradeDef(b, id) {
@@ -99,9 +108,9 @@ export function checkBuild(S, b) {
   const B = S.b[b];
   if (!BUILDINGS[b]) return fail('Unknown building');
   if (B.built) return fail('Already built');
-  if (!isUnlocked(S, b)) return fail(unlockText(b));
+  if (!isUnlocked(S, b)) return fail(unlockText(b), LOCKED);
   const cost = BUILDINGS[b].buildCost;
-  if (S.cinders < cost) return fail('Not enough cinders');
+  if (S.cinders < cost) return fail('Not enough cinders', FUNDS);
   return OK;
 }
 
@@ -120,7 +129,7 @@ export function checkHire(S, b, n = 1) {
   if (!S.b[b].built) return fail('Not built');
   if (n < 1) return fail('Nothing to hire');
   if (idleNubs(S) < n) return fail(n === 1 ? 'Need an idle Nub — build a Burrow' : `Need ${n} idle Nubs`);
-  if (S.cinders < hireCostN(S, b, n)) return fail('Not enough cinders');
+  if (S.cinders < hireCostN(S, b, n)) return fail('Not enough cinders', FUNDS);
   return OK;
 }
 
@@ -140,12 +149,12 @@ export function checkUpgrade(S, b, id) {
   if (!S.b[b].built) return fail('Not built');
   const level = S.b[b].up[id] || 0;
   const max = upgradeMax(S, def);
-  if (def.req && S.thaw < def.req) return fail(`Needs Thaw ${def.req}`);
+  if (def.req && S.thaw < def.req) return fail(`Needs Thaw ${def.req}`, LOCKED);
   if (level >= max) {
-    if ((def.maxAbs ?? Infinity) <= level || S.thaw >= MAX_THAW || def.max[1] === 0) return fail('Max level');
-    return fail('Max level (next Thaw raises it)');
+    if ((def.maxAbs ?? Infinity) <= level || S.thaw >= MAX_THAW || def.max[1] === 0) return fail('Max level', MAX);
+    return fail('Max level (next Thaw raises it)', MAX, { rises: true });
   }
-  if (S.cinders < upgradeCost(def, level)) return fail('Not enough cinders');
+  if (S.cinders < upgradeCost(def, level)) return fail('Not enough cinders', FUNDS);
   return OK;
 }
 
@@ -182,10 +191,10 @@ export function maxUpgrades(S, b, id) {
 
 export function checkUpgradeN(S, b, id, n = 1) {
   const r = checkUpgrade(S, b, id);
-  if (n <= 1 || (!r.ok && r.reason !== 'Not enough cinders')) return r;
+  if (n <= 1 || (!r.ok && r.code !== FUNDS)) return r;
   if (n > upgradeRemaining(S, b, id)) return fail('Not that many levels left');
   const def = upgradeDef(b, id);
-  if (S.cinders < upgradeCostN(def, S.b[b].up[id] || 0, n)) return fail('Not enough cinders');
+  if (S.cinders < upgradeCostN(def, S.b[b].up[id] || 0, n)) return fail('Not enough cinders', FUNDS);
   return OK;
 }
 
@@ -215,7 +224,7 @@ export function buyUpgrade(S, b, id) {
 export function checkBurrow(S, n = 1) {
   if (n < 1) return fail('Nothing to build');
   if (S.burrows + n > MAX_BURROWS) return fail('The hillside is full');
-  if (S.cinders < burrowCostN(S, n)) return fail('Not enough cinders');
+  if (S.cinders < burrowCostN(S, n)) return fail('Not enough cinders', FUNDS);
   return OK;
 }
 
@@ -235,9 +244,9 @@ export function hearthDef(id) {
 export function checkHearth(S, id) {
   const def = hearthDef(id);
   if (!def) return fail('Unknown');
-  if (S.thaw < 1) return fail('Unlocks at Thaw 1');
-  if (S.hearth[id]) return fail('Owned');
-  if (S.heartcoals < def.cost) return fail('Not enough Heartcoals');
+  if (S.thaw < 1) return fail('Unlocks at Thaw 1', LOCKED);
+  if (S.hearth[id]) return fail('Owned', MAX);
+  if (S.heartcoals < def.cost) return fail('Not enough Heartcoals', FUNDS);
   return OK;
 }
 
@@ -280,8 +289,8 @@ export function setRest(S, rest) {
 
 export function checkSunspire(S) {
   if (S.ended) return fail('Already built');
-  if (S.thaw < MAX_THAW) return fail(`Requires Thaw ${MAX_THAW}`);
-  if (S.cinders < SUNSPIRE_COST) return fail('Not enough cinders');
+  if (S.thaw < MAX_THAW) return fail(`Requires Thaw ${MAX_THAW}`, LOCKED);
+  if (S.cinders < SUNSPIRE_COST) return fail('Not enough cinders', FUNDS);
   return OK;
 }
 
@@ -311,9 +320,9 @@ export function checkPerk(S, id) {
   const def = perkDef(id);
   if (!def) return fail('Unknown');
   const lv = S.meta.perks[id] || 0;
-  if (lv >= def.max) return fail('Max level');
-  if (!perkVisible(S, def)) return fail(`Reach Thaw ${def.req.best} first`);
-  if (S.meta.starlight < perkCost(def, lv)) return fail('Not enough Starlight');
+  if (lv >= def.max) return fail('Max level', MAX);
+  if (!perkVisible(S, def)) return fail(`Reach Thaw ${def.req.best} first`, LOCKED);
+  if (S.meta.starlight < perkCost(def, lv)) return fail('Not enough Starlight', FUNDS);
   return OK;
 }
 
@@ -352,7 +361,7 @@ export function rekindleGain(S) {
 
 export function checkRekindle(S) {
   if (S.ended) return fail('The sun is already rising');
-  if (S.thaw < REKINDLE_MIN_THAW) return fail(`Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle`);
+  if (S.thaw < REKINDLE_MIN_THAW) return fail(`Reach Thaw ${REKINDLE_MIN_THAW} to Rekindle`, LOCKED);
   return OK;
 }
 
