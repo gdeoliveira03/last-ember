@@ -11,6 +11,10 @@ back into the sky.
 
 ## Play
 
+**In your browser:** <https://gdeoliveira03.github.io/last-ember/>
+
+**Locally:**
+
 ```bash
 npm start
 ```
