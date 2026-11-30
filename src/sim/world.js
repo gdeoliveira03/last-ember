@@ -365,6 +365,15 @@ function reserve(S, u, c, amount) {
   S.reserved[c] += amount;
 }
 
+/** Take a unit out of the valley (Undo of a hire). Whatever it carried is booked as lost. */
+export function removeUnit(S, u) {
+  const i = S.units.indexOf(u);
+  if (i < 0) return;
+  release(S, u);
+  S.acc.lost += (u.carry || 0) + (u.buf || 0);
+  S.units.splice(i, 1);
+}
+
 function release(S, u) {
   if (u.tc >= 0 && u.res > 0) {
     S.reserved[u.tc] = Math.max(0, S.reserved[u.tc] - u.res);

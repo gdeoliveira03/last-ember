@@ -5,6 +5,7 @@ import {
 } from '../config.js';
 import { getStats } from '../sim/stats.js';
 import { thawNeed } from '../sim/world.js';
+import { fmtClock } from './format.js';
 import { h, setText } from './dom.js';
 import {
   metSunmote,
@@ -74,15 +75,58 @@ export class OptionsMixin {
         h('button', { class: 'btn', onclick: () => { if (this.o.save()) this.toast('Saved'); } }, 'Save now'),
         h('button', { class: 'btn', onclick: () => this.showExport() }, 'Export'),
         h('button', { class: 'btn', onclick: () => this.showImport() }, 'Import'),
-        h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset'))));
+        h('button', { class: 'btn', onclick: () => this.copyTransferLink() }, 'Copy transfer link'),
+        h('button', { class: 'btn danger', onclick: () => this.confirmReset() }, 'Hard reset')),
+      h('p', { class: 'muted' }, 'A transfer link carries your save to another device: open it there to continue. The save lives in the part of the link after #, which browsers never send to a server.')));
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'About'),
       h('p', { class: 'muted' }, 'Last Ember: a small, finishable incremental game. Strike the Ember, carry its cinders, let the rest warm the frozen ground, and bring back the sun.'),
       h('p', { class: 'muted' }, `Keys: Space = poke · B = dig a Burrow${metSunmote(S) ? ' · S = catch a Sunmote' : ''} · H = how to play · 1–5 = tabs (←/→ inside the tab bar).`),
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.showGuide() }, 'How to play'))));
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => this.showGuide() }, 'How to play'),
+        h('a', { class: 'btn', href: this.bugReportUrl(), target: '_blank', rel: 'noopener' }, 'Report a bug'))));
     return wrap;
   }
 
   // Save the game to a local .txt file (nothing leaves the browser) and remember when.
+  // A link that carries the save in its #fragment (never sent to the server). Copied if the
+  // clipboard allows it, otherwise shown to copy by hand.
+  copyTransferLink() {
+    const url = `${location.origin}${location.pathname}#save=${encodeURIComponent(this.o.exportSave())}`;
+    const show = () => {
+      const ta = h('textarea', { readonly: true, rows: '4', 'aria-label': 'Transfer link' });
+      ta.value = url;
+      this.modal('Transfer link', h('div', {}, h('p', { class: 'muted' }, 'Copy this link and open it on your other device.'), ta), [{ label: 'Close', primary: true }]);
+      setTimeout(() => ta.select(), 50);
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(() => this.toast('Transfer link copied. Open it on your other device to continue there.'), show);
+    } else show();
+    this.S.settings.lastBackup = Date.now();
+  }
+
+  // Opening a transfer link: confirm before replacing this browser's game.
+  confirmTransfer(text, peek) {
+    const S = this.S;
+    const here = `Thaw ${S.thaw}, run ${S.meta.runs}, ${fmtClock(S.stats.playTime)} played`;
+    const there = peek ? `Thaw ${peek.thaw}, run ${peek.runs}, ${fmtClock(peek.playTime)} played` : 'unknown';
+    this.modal('Load the save from this link?', h('div', {},
+      h('p', {}, `The link's save: ${there}.`),
+      h('p', { class: 'muted' }, `It replaces the game in this browser (${here}).`)), [
+      { label: 'Keep this game' },
+      { label: 'Load it', primary: true, onClick: () => {
+        const r = this.o.importSave(text);
+        this.toast(r.ok ? 'Save loaded from the link.' : r.reason, r.ok ? '' : 'warn');
+      } },
+    ]);
+  }
+
+  // A prefilled GitHub issue (no save data, just what helps reproduce it).
+  bugReportUrl() {
+    const S = this.S;
+    const body = `**What happened?**\n\n\n**What did you expect?**\n\n\n---\nThaw ${S.thaw}, run ${S.meta.runs}${S.challenge ? `, challenge ${S.challenge}` : ''}, save v1\nBrowser: ${navigator.userAgent}`;
+    return `https://github.com/gdeoliveira03/last-ember/issues/new?title=${encodeURIComponent('Bug: ')}&body=${encodeURIComponent(body)}`;
+  }
+
   downloadSave(text = this.o.exportSave()) {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
     const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: `last-ember-save-${stamp}.txt` });

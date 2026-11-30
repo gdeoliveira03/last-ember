@@ -20,6 +20,7 @@ import { StarsMixin } from './stars.js';
 import { StatsMixin } from './statsTab.js';
 import { OptionsMixin } from './options.js';
 import { DialogsMixin } from './dialogs.js';
+import { UndoMixin } from './undo.js';
 
 // ------------------------------------------------------------------ UI
 export class UI {
@@ -192,14 +193,14 @@ export class UI {
     // aria-disabled (not disabled) keeps the row focusable so keyboard and screen-reader users
     // can reach it and hear why it can't be bought; the economy rejects the purchase anyway.
     const btn = h('button', { class: 'buy', type: 'button', onclick: () => {
-      const r = onBuy();
+      const r = this.recordPurchase(name.textContent, onBuy);
       flashOnce(btn, r && !r.ok ? 'nope' : 'bought');
       if (r && !r.ok) this.o.audio.error();
       this.update();
     } }, h('span', { class: 'b-top' }, name, costEl, badge), ex, why, prog);
     holdToRepeat(btn, () => {
       if (!check().ok) return false;
-      const r = onBuy();
+      const r = this.recordPurchase(name.textContent, onBuy);
       if (!r || !r.ok) return false;
       flashOnce(btn, 'bought');
       this.update();
@@ -316,6 +317,8 @@ export class UI {
               : `Sunmote: ${BUFFS[ev.id].name}! ${BUFFS[ev.id].desc}`, 'gold');
           break;
         case 'rekindle': {
+          this.undoRec = null;
+          this.renderUndo();
           const ch = ev.challenge && CHALLENGES.find((c) => c.id === ev.challenge);
           this.toast(ch ? `${ch.name} begins: ${ch.desc} Reach Thaw ${MAX_THAW} to finish it.${ev.gain ? ` (+${ev.gain} ✦)` : ''}`
             : `Rekindled: +${ev.gain} Starlight. A new winter begins.`, 'star');
@@ -373,7 +376,7 @@ export class UI {
 }
 
 // Merge the feature modules into UI. A name defined twice is a bug, so it throws.
-for (const M of [HudMixin, VillageMixin, HearthMixin, StarsMixin, StatsMixin, OptionsMixin, DialogsMixin]) {
+for (const M of [HudMixin, VillageMixin, HearthMixin, StarsMixin, StatsMixin, OptionsMixin, DialogsMixin, UndoMixin]) {
   for (const key of Object.getOwnPropertyNames(M.prototype)) {
     if (key === 'constructor') continue;
     if (Object.prototype.hasOwnProperty.call(UI.prototype, key)) throw new Error(`UI method defined twice: ${key}`);

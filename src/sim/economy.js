@@ -5,7 +5,7 @@ import {
   NUBS_PER_BURROW, PERKS, REKINDLE_MIN_THAW, starlightFor, UNIT_TYPES, STOKE_MAX, CHALLENGES, HAMLET_BURROWS,
 } from '../config.js';
 import { idleNubs, activePerks } from './stats.js';
-import { spawnUnit, initTransient } from './world.js';
+import { spawnUnit, initTransient, removeUnit } from './world.js';
 import { createState } from './state.js';
 
 // Failure codes (the UI keys off these, never the wording of `reason`):
@@ -447,6 +447,107 @@ function applyRunStartPerks(S, builtBefore) {
     // Buildings unlocked by the skipped thaws are free to build as usual.
   }
   S._dirty = true;
+}
+
+// ---------------------------------------------------------------- undo (player purchases)
+// The UI marks the state just before a purchase, takes the difference just after, and can
+// reverse exactly that difference within a few seconds. Anything automation did meanwhile is
+// left alone, because only the recorded changes are reversed.
+
+/** The parts of the state a purchase can change. */
+export function purchaseMark(S) {
+  const b = {};
+  for (const k of Object.keys(S.b)) b[k] = { built: S.b[k].built, count: S.b[k].count, up: { ...S.b[k].up } };
+  return {
+    cinders: S.cinders, heartcoals: S.heartcoals, starlight: S.meta.starlight, burrows: S.burrows,
+    nextId: S._nextId, b, hearth: { ...S.hearth }, perks: { ...S.meta.perks }, purchases: S.stats.purchases,
+  };
+}
+
+/** What one purchase changed, relative to its mark. */
+export function purchaseDelta(m, S) {
+  const d = {
+    cinders: Math.max(0, m.cinders - S.cinders), coals: Math.max(0, m.heartcoals - S.heartcoals),
+    starlight: Math.max(0, m.starlight - S.meta.starlight), burrows: S.burrows - m.burrows,
+    purchases: S.stats.purchases - m.purchases, b: {}, hearth: [], perks: {},
+    units: S.units.filter((u) => u.id >= m.nextId).map((u) => u.id),
+  };
+  for (const k of Object.keys(S.b)) {
+    const a = m.b[k];
+    const z = S.b[k];
+    const up = {};
+    for (const id of Object.keys(z.up)) if ((z.up[id] || 0) !== (a.up[id] || 0)) up[id] = (z.up[id] || 0) - (a.up[id] || 0);
+    if (z.count !== a.count || z.built !== a.built || Object.keys(up).length) d.b[k] = { built: z.built && !a.built, count: z.count - a.count, up };
+  }
+  for (const id of Object.keys(S.hearth)) if (S.hearth[id] && !m.hearth[id]) d.hearth.push(id);
+  for (const id of Object.keys(S.meta.perks)) if ((S.meta.perks[id] || 0) !== (m.perks[id] || 0)) d.perks[id] = (S.meta.perks[id] || 0) - (m.perks[id] || 0);
+  return d;
+}
+
+/** Combine two deltas (a burst of purchases undoes as one). */
+export function mergeDelta(a, z) {
+  const d = {
+    cinders: a.cinders + z.cinders, coals: a.coals + z.coals, starlight: a.starlight + z.starlight,
+    burrows: a.burrows + z.burrows, purchases: a.purchases + z.purchases, b: {}, hearth: [...a.hearth, ...z.hearth],
+    perks: { ...a.perks }, units: [...a.units, ...z.units],
+  };
+  for (const k of new Set([...Object.keys(a.b), ...Object.keys(z.b)])) {
+    const x = a.b[k] || { built: false, count: 0, up: {} };
+    const y = z.b[k] || { built: false, count: 0, up: {} };
+    const up = { ...x.up };
+    for (const id of Object.keys(y.up)) up[id] = (up[id] || 0) + y.up[id];
+    d.b[k] = { built: x.built || y.built, count: x.count + y.count, up };
+  }
+  for (const id of Object.keys(z.perks)) d.perks[id] = (d.perks[id] || 0) + z.perks[id];
+  return d;
+}
+
+/** Can this delta still be reversed? (Burrows can't go if the Nubs living there are at work.) */
+export function checkUndo(S, d) {
+  const usedAfter = UNIT_TYPES.reduce((n, b) => n + S.b[b].count - (d.b[b]?.count || 0), 0);
+  if ((S.burrows - d.burrows) * NUBS_PER_BURROW < usedAfter) return fail('Those Burrows are in use now');
+  for (const [b, x] of Object.entries(d.b)) {
+    if (S.b[b].count < x.count) return fail('Those Nubs are gone');
+    for (const [id, n] of Object.entries(x.up)) if ((S.b[b].up[id] || 0) < n) return fail('Already changed');
+  }
+  return OK;
+}
+
+/** Reverse a recorded purchase: refunds and removes exactly what it added. */
+export function undoPurchase(S, d) {
+  const r = checkUndo(S, d);
+  if (!r.ok) return r;
+  S.cinders += d.cinders;
+  S.stats.spent = Math.max(0, S.stats.spent - d.cinders);
+  S.stats.purchases = Math.max(0, S.stats.purchases - d.purchases);
+  S.heartcoals += d.coals;
+  S.meta.starlight += d.starlight;
+  S.burrows -= d.burrows;
+  for (const id of d.units) {
+    const u = S.units.find((x) => x.id === id);
+    if (u) removeUnit(S, u);
+  }
+  for (const [b, x] of Object.entries(d.b)) {
+    S.b[b].count -= x.count;
+    for (const [id, n] of Object.entries(x.up)) {
+      const lv = (S.b[b].up[id] || 0) - n;
+      if (lv > 0) S.b[b].up[id] = lv;
+      else delete S.b[b].up[id];
+    }
+    if (x.built && S.b[b].count === 0) S.b[b].built = false;
+  }
+  for (const id of d.hearth) {
+    delete S.hearth[id];
+    S.meta.hearthMemory = S.meta.hearthMemory.filter((h) => h !== id);
+  }
+  for (const [id, n] of Object.entries(d.perks)) {
+    const lv = (S.meta.perks[id] || 0) - n;
+    if (lv > 0) S.meta.perks[id] = lv;
+    else delete S.meta.perks[id];
+  }
+  S._dirty = true;
+  S.events.push({ type: 'undo' });
+  return OK;
 }
 
 /** Hearth Keeper: re-buy remembered Hearth upgrades in order while Heartcoals allow. */

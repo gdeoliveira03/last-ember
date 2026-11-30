@@ -59,14 +59,14 @@ export class VillageMixin {
   actButton({ label, check, onBuy, price, name }) {
     const S = this.S;
     const btn = h('button', { class: 'act', type: 'button', onclick: () => {
-      const r = onBuy();
+      const r = this.recordPurchase(name, onBuy);
       flashOnce(btn, r && !r.ok ? 'nope' : 'bought');
       if (r && !r.ok) this.o.audio.error();
       this.update();
     } });
     holdToRepeat(btn, () => {
       if (!check().ok) return false;
-      const r = onBuy();
+      const r = this.recordPurchase(name, onBuy);
       if (!r || !r.ok) return false;
       flashOnce(btn, 'bought');
       this.update();
@@ -464,7 +464,7 @@ export class VillageMixin {
   digBurrowKey() {
     const S = this.S;
     const n = this.buyN === 'max' ? Math.max(1, E.maxBurrows(S)) : Math.max(1, Math.min(this.buyN, E.burrowCap(S) - S.burrows));
-    const r = E.buildBurrow(S, n);
+    const r = this.recordPurchase('Dig Burrow', () => E.buildBurrow(S, n));
     if (!r.ok) {
       this.o.audio.error();
       this.toast(r.reason);

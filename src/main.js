@@ -78,6 +78,14 @@ function replaceState(next) {
 const ui = new UI(S, {
   save,
   exportSave: () => encodeSave(S),
+  peekSave: (text) => {
+    try {
+      const s = decodeSave(text);
+      return { thaw: s.thaw, runs: s.meta.runs, playTime: s.stats.playTime };
+    } catch {
+      return null;
+    }
+  },
   importSave: (text) => {
     try {
       const next = decodeSave(text);
@@ -123,6 +131,17 @@ if (loaded && S.savedAt > 0) {
     flushEvents(true);
   }
 }
+// Opened from a transfer link: the save rides in the #fragment. Drop it from the address bar
+// right away (so it isn't reloaded or left in history), then ask before replacing anything.
+function takeTransferLink() {
+  if (!location.hash.startsWith('#save=')) return;
+  const text = decodeURIComponent(location.hash.slice(6));
+  history.replaceState(null, '', location.pathname + location.search);
+  ui.confirmTransfer(text, ui.o.peekSave(text));
+}
+takeTransferLink();
+// A link opened over an already-open game only changes the #fragment (no reload).
+window.addEventListener('hashchange', takeTransferLink);
 ui.maybeIntro(); // the "How to play" intro, once (waits for the Welcome back dialog)
 
 // ---------------------------------------------------------------- layout
@@ -428,6 +447,8 @@ window.addEventListener('keydown', (e) => {
     playerPoke(EMBER_X + Math.cos(a) * EMBER_R, EMBER_Y + Math.sin(a) * EMBER_R);
   } else if (e.code === 'KeyH') {
     ui.showGuide();
+  } else if (e.code === 'KeyZ' && (e.metaKey || e.ctrlKey)) {
+    if (ui.undoLast()) e.preventDefault();
   } else if (e.code === 'KeyB') {
     ui.digBurrowKey();
   } else if (e.code === 'KeyS' && S.sunmote.active) {

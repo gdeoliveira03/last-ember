@@ -640,3 +640,52 @@ test('Valley events: start after Thaw 1, apply their effect, end, and only use m
   const T = deserialize(JSON.parse(JSON.stringify(serialize(S))));
   assert.deepEqual({ id: T.valley.id, t: T.valley.t }, { id: 'warmfront', t: 12 });
 });
+
+test('Undo: reverses exactly one purchase (or a merged burst), refunds it, keeps accounting', () => {
+  const S = createState(51);
+  S.cinders = 1e9;
+  E.buildBurrow(S, 3);
+  const units0 = S.units.length;
+  // a hire
+  let m = E.purchaseMark(S);
+  E.hire(S, 'bonk', 2);
+  const d1 = E.purchaseDelta(m, S);
+  assert.equal(d1.units.length, 2);
+  // an upgrade burst, merged
+  m = E.purchaseMark(S);
+  E.buyUpgradeN(S, 'bonk', 'heads', 3);
+  const d2 = E.purchaseDelta(m, S);
+  const d = E.mergeDelta(d1, d2);
+  run(S, 1); // the valley keeps going in between
+  const before = S.cinders;
+  assert.equal(E.undoPurchase(S, d).ok, true);
+  assert.ok(Math.abs(S.cinders - before - d.cinders) < 1e-6, 'refund equals what was spent');
+  assert.ok(d.cinders > 0);
+  assert.equal(S.b.bonk.count, 0);
+  assert.equal(S.b.bonk.up.heads, undefined);
+  assert.equal(S.units.length, units0, 'hired units removed');
+  // Burrows in use can't be undone
+  m = E.purchaseMark(S);
+  E.buildBurrow(S, 1);
+  const db = E.purchaseDelta(m, S);
+  while (E.hire(S, 'haul').ok);
+  assert.equal(E.undoPurchase(S, db).ok, false);
+  // Hearth and perks
+  S.thaw = 1;
+  S.heartcoals = 2;
+  S.heartcoalsEarned = 2;
+  m = E.purchaseMark(S);
+  E.buyHearth(S, 'deep');
+  const dh = E.purchaseDelta(m, S);
+  assert.equal(E.undoPurchase(S, dh).ok, true);
+  assert.equal(S.hearth.deep, undefined);
+  assert.equal(S.heartcoals, 2);
+  S.meta.starlight = 10;
+  S.meta.starlightEarned = 10;
+  m = E.purchaseMark(S);
+  E.buyPerk(S, 'autopoke');
+  const dp = E.purchaseDelta(m, S);
+  assert.equal(E.undoPurchase(S, dp).ok, true);
+  assert.equal(S.meta.perks.autopoke, undefined);
+  assert.equal(S.meta.starlight, 10);
+});
