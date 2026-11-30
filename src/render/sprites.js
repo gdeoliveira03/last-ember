@@ -19,6 +19,10 @@ const FRAMES = {
   act: ['..###.#', '.##h##.', '###w#w#', '#######', '.#####.', '.#...#.'],
 };
 
+// Kinship scarf colours: picked to stand out from each Nub's own accent (Slingers and Rollers
+// already wear their colour on the scarf row).
+const SCARF = { bonk: '#9a2a1e', haul: '#7a4a24', sling: '#e8b84a', bellows: '#9a3a12', kite: '#4fa3e0', dig: '#8a5a2a', boulder: '#4f72b8' };
+
 // Accent rows per unit type (row index in the 'stand' frame; adapted per frame by name).
 const ACCENT_ROW = { bonk: 1, sling: 3, bellows: 4, kite: 1, dig: 0, boulder: 3, haul: -1 };
 
@@ -29,11 +33,14 @@ function makeCanvas(w, h) {
   return c;
 }
 
-function paint(map, type, flip) {
+// tier: Kinship look. 1 = a matching scarf (the row under the eyes, with a tail at the back),
+// 2 = scarf plus a little crown above the head (the canvas grows upward; feet stay anchored).
+function paint(map, type, flip, tier = 0) {
   const h = map.length;
   const w = map[0].length;
   const pad = (type === 'haul' ? 2 : 0) + 1; // +1 for the outline
-  const c = makeCanvas(w + pad * 2, h + 2);
+  const top = tier >= 2 ? 3 : 0;
+  const c = makeCanvas(w + pad * 2, h + 2 + top);
   const g = c.getContext('2d');
   const acc = NUB_COLORS.accent[type] || NUB_COLORS.hi;
   let accRow = ACCENT_ROW[type] ?? -1;
@@ -49,12 +56,33 @@ function paint(map, type, flip) {
       if (ch === 'w') col = NUB_COLORS.eye;
       if (ch === '#' && y >= h - 2) col = NUB_COLORS.shade;
       if (y === accRow && ch === '#') col = acc;
-      px.push([x + pad, y + 1, col]);
+      px.push([x + pad, y + 1 + top, col]);
+    }
+  }
+  if (tier >= 1) {
+    const eye = map.findIndex((row) => row.includes('w'));
+    const row = eye + 1;
+    if (row > 0 && row < h) {
+      const scarf = SCARF[type] || shade(acc, -0.3);
+      for (let x = 0; x < w; x++) {
+        if (map[row][flip ? w - 1 - x : x] === '.') continue;
+        const i = px.findIndex(([a, b]) => a === x + pad && b === row + 1 + top);
+        if (i >= 0) px[i][2] = scarf;
+      }
+      // the scarf's tail flutters at the back (the side away from the face)
+      const back = flip ? w - 1 : 0;
+      px.push([back + pad + (flip ? 1 : -1), row + 2 + top, scarf]);
+    }
+    if (tier >= 2) {
+      const cx = Math.floor(w / 2) + pad;
+      const gold = '#ffd34a';
+      // a tiny crown: two points over a three-pixel band, just above the head
+      px.push([cx - 1, top - 2, gold], [cx + 1, top - 2, gold], [cx - 1, top - 1, gold], [cx, top - 1, gold], [cx + 1, top - 1, gold]);
     }
   }
   if (type === 'haul') {
     const bx = flip ? w + pad : pad - 2;
-    for (let yy = 3; yy < 6; yy++) for (let xx = 0; xx < 2; xx++) px.push([bx + xx, yy, yy === 5 ? '#7a5428' : acc]);
+    for (let yy = 3; yy < 6; yy++) for (let xx = 0; xx < 2; xx++) px.push([bx + xx, yy + top, yy === 5 ? '#7a5428' : acc]);
   }
   // 1px dark outline so Nubs read on both night snow and bright spring skies
   const solid = new Set(px.map(([x, y]) => `${x},${y}`));
@@ -74,11 +102,11 @@ function paint(map, type, flip) {
 const cache = {};
 
 /** Returns a canvas for a nub of `type` in `frame`, facing right (face=1) or left. */
-export function nubSprite(type, frame, face) {
+export function nubSprite(type, frame, face, tier = 0) {
   const t = cache[type] || (cache[type] = {});
-  const f = t[frame] || (t[frame] = [null, null]);
-  const i = face > 0 ? 1 : 0;
-  return f[i] || (f[i] = paint(FRAMES[frame] || FRAMES.stand, type, face < 0));
+  const f = t[frame] || (t[frame] = [null, null, null, null, null, null]);
+  const i = (face > 0 ? 1 : 0) + 2 * (tier || 0);
+  return f[i] || (f[i] = paint(FRAMES[frame] || FRAMES.stand, type, face < 0, tier || 0));
 }
 
 // ---------------------------------------------------------------- the Ember

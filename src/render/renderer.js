@@ -3,14 +3,18 @@ import {
   W, H, GROUND, EMBER_X, EMBER_Y, EMBER_R, HEAP_X0, COL_W, NCOLS, HEAP_MAX_H, HOARD_X, GRAVITY,
   BUILDINGS, MAX_THAW, CRACK_MIN_HEAT,
 } from '../config.js';
-import { palette, CINDER } from './palette.js';
+import { palette, CINDER, mixHex } from './palette.js';
 import { nubSprite, emberSprites, heapTexture, makeCanvas, hash, vnoise, shade, NUB_COLORS } from './sprites.js';
 import { drawPixelText } from './font.js';
 import { sparkPos, sunmotePos, surfaceY } from '../sim/world.js';
-import { getStats } from '../sim/stats.js';
+import { getStats, kin } from '../sim/stats.js';
 import { fmt } from '../ui/format.js';
 
 const MAX_FX = 1500;
+// Where village huts appear on the far hills (in order, from the Burrow hill leftwards) and where
+// path lanterns stand (between buildings, clear of the Ember).
+const HUT_X = [520, 498, 474, 452, 428, 404, 380, 356, 330, 304, 278, 252, 226, 200, 176];
+const LANTERN_X = [392, 418, 448, 476, 512, 548, 574, 602, 630, 132, 8, 44];
 
 /** Where a Nub's head is (world px), for hover hit-tests and "these are your X" arrows. */
 export function unitAnchor(u) {
@@ -298,7 +302,7 @@ export class Renderer {
     }
     // near hills
     g.fillStyle = p.near;
-    const hillY = [];
+    const hillY = (this.hillY = []);
     for (let x = 0; x < W; x++) {
       const h = 248 + vnoise(x / 45, 5, 31) * 26;
       hillY.push(h);
@@ -430,9 +434,11 @@ export class Renderer {
       g.globalAlpha = 1;
     } else g.drawImage(this.bg, 0, 0);
     this.drawSkyFx(g, S);
+    this.drawVillage(g, S);
     this.drawBurrows(g, S);
     this.drawSunspire(g, S);
     this.drawBuildings(g, S);
+    this.drawLanterns(g, S);
     this.drawEmber(g, S);
     // ground
     if (this.fade < 1) {
@@ -506,6 +512,62 @@ export class Renderer {
       g.fillRect(240, 0, 160, 140);
       g.fillStyle = '#fff6d8';
       circle(g, 320, 58, 14);
+    }
+  }
+
+  // ------------------------------------------------------------ the valley grows with you
+  // Everything here follows the current state, so a Rekindle resets it and it grows back.
+  // Kept small and faded toward the fog so it reads as background, not clutter.
+
+  // Huts on the far hills: more appear as the Burrows grow; windows glow at night.
+  drawVillage(g, S) {
+    const tiers = [[10, 2], [25, 4], [50, 7], [100, 11], [150, 15]];
+    let huts = 0;
+    for (const [b, n] of tiers) if (S.burrows >= b) huts = n;
+    if (!huts || !this.hillY) return;
+    const p = this.pal;
+    const wall = mixHex(shade(p.near, -0.25), p.far, 0.35);
+    const roof = mixHex(p.thaw < 4 ? p.snow : '#4a2f24', p.far, 0.4);
+    const night = 0.25 + 0.75 * p.stars;
+    for (let i = 0; i < huts; i++) {
+      const x = HUT_X[i];
+      const base = Math.floor(this.hillY[x]) + 3;
+      g.fillStyle = wall;
+      g.fillRect(x - 2, base - 3, 5, 3);
+      g.fillStyle = roof;
+      g.fillRect(x - 3, base - 4, 7, 1);
+      g.fillRect(x - 2, base - 5, 5, 1);
+      g.fillRect(x - 1, base - 6, 3, 1);
+      g.fillStyle = wall;
+      g.fillRect(x + 2, base - 7, 1, 2); // chimney
+      const flick = 0.85 + 0.15 * Math.sin(this.time * 3 + i * 1.7);
+      g.fillStyle = `rgba(255,196,110,${(night * flick).toFixed(3)})`;
+      g.fillRect(x - 1, base - 2, 1, 1);
+      if (i % 3 === 0) g.fillRect(x + 1, base - 2, 1, 1);
+      // a wisp of chimney smoke now and then
+      const ph = (this.time * 0.6 + i * 0.37) % 1;
+      if (ph < 0.7) {
+        g.fillStyle = `rgba(210,210,225,${(0.35 * (1 - ph / 0.7)).toFixed(3)})`;
+        g.fillRect(x + 2 + Math.round(Math.sin(ph * 6 + i) * 1), base - 9 - Math.floor(ph * 8), 1, 1);
+      }
+    }
+  }
+
+  // Lanterns along the path: one for every 8 upgrade levels bought this run (up to 12).
+  drawLanterns(g, S) {
+    let levels = 0;
+    for (const b of Object.keys(S.b)) for (const k in S.b[b].up) if (k !== 'foreman') levels += S.b[b].up[k];
+    const n = Math.min(LANTERN_X.length, Math.floor(levels / 8));
+    for (let i = 0; i < n; i++) {
+      const x = LANTERN_X[i];
+      g.fillStyle = '#2a1e18';
+      g.fillRect(x, GROUND - 7, 1, 7);
+      g.fillRect(x - 1, GROUND - 8, 3, 1);
+      const a = 0.75 + 0.25 * Math.sin(this.time * 4 + i * 2.3);
+      g.fillStyle = `rgba(255,180,90,${(0.18 * a).toFixed(3)})`;
+      g.fillRect(x - 2, GROUND - 11, 5, 4);
+      g.fillStyle = `rgba(255,214,140,${a.toFixed(3)})`;
+      g.fillRect(x, GROUND - 10, 1, 2);
     }
   }
 
@@ -766,6 +828,17 @@ export class Renderer {
   drawHoard(g, S) {
     const x = HOARD_X;
     const fillH = Math.min(9, Math.max(1, Math.log10(S.cinders + 1) * 1.1));
+    const pit = S.b.hoard.up.pit || 0;
+    const polish = S.b.hoard.up.polish || 0;
+    // Deeper Pit: extra crates stack up beside the Hoard (one per 4 levels, up to 3)
+    for (let k = 0; k < Math.min(3, Math.floor(pit / 4)); k++) {
+      const cx = x + 14 + (k % 2) * 7;
+      const cy = GROUND - 5 - (k >= 2 ? 5 : 0);
+      g.fillStyle = '#5a3a22';
+      g.fillRect(cx, cy, 6, 5);
+      g.fillStyle = '#7a5230';
+      g.fillRect(cx, cy, 6, 1);
+    }
     // pile
     g.fillStyle = this.pal.cinder;
     const ph = Math.round(fillH);
@@ -775,6 +848,10 @@ export class Renderer {
     }
     g.fillStyle = '#fff1b8';
     if (Math.sin(this.time * 5) > 0.3) g.fillRect(x - 2, GROUND - 6 - ph, 1, 1);
+    // Polish: the pile glints more
+    for (let k = 0; k < polish; k++) {
+      if (Math.sin(this.time * (3 + k) + k * 2.1) > 0.6) g.fillRect(x - 6 + k * 5, GROUND - 6 - Math.max(1, ph - 2), 1, 1);
+    }
     // crate
     g.fillStyle = '#5a3a22';
     g.fillRect(x - 12, GROUND - 7, 24, 7);
@@ -785,10 +862,33 @@ export class Renderer {
     g.fillRect(x - 12, GROUND - 7, 1, 7);
     g.fillRect(x + 11, GROUND - 7, 1, 7);
     g.fillRect(x - 1, GROUND - 7, 1, 7);
+    // the Hearth: a small campfire left of the Hoard that grows with the Hearth items owned
+    const coals = Object.keys(S.hearth).length;
+    if (coals > 0) {
+      const fx = x - 20;
+      g.fillStyle = '#3a2414';
+      g.fillRect(fx - 3, GROUND - 1, 7, 1);
+      g.fillRect(fx - 2, GROUND - 2, 5, 1);
+      const hgt = 2 + Math.min(5, coals);
+      for (let k = 0; k < 3; k++) {
+        const fl = 0.6 + 0.4 * Math.sin(this.time * (9 + k) + k * 2);
+        const hh = Math.max(1, Math.round(hgt * fl * (k === 1 ? 1 : 0.7)));
+        g.fillStyle = k === 1 ? '#ffcf6a' : '#ff8a3a';
+        g.fillRect(fx - 1 + k, GROUND - 2 - hh, 1, hh);
+      }
+      g.fillStyle = `rgba(255,150,70,${(0.12 + coals * 0.015).toFixed(3)})`;
+      g.fillRect(fx - 6, GROUND - 12, 13, 11);
+    }
   }
 
   drawUnits(g, S, alpha, dt) {
     const lowFx = this.particles === 'low';
+    // Kinship look: a matching scarf at the first milestone, a little crown at the second.
+    const tier = this.kinTier || (this.kinTier = {});
+    for (const b in S.b) {
+      const ms = BUILDINGS[b].kinship || [];
+      tier[b] = ms[1] && kin(S, ms[1].id) ? 2 : ms[0] && kin(S, ms[0].id) ? 1 : 0;
+    }
     for (const u of S.units) {
       const x = Math.round(u.px + (u.x - u.px) * alpha);
       const y = Math.round(u.py + (u.y - u.py) * alpha);
@@ -798,13 +898,13 @@ export class Renderer {
           if (u.s === 'wind') fr = 'squash';
           else if (u.s === 'leap' || u.s === 'air') fr = 'stretch';
           else if (u.s === 'walk' && Math.abs(u.x - u.tx) > 0.5) fr = Math.floor(u.walk / 3) % 2 ? 'walkB' : 'stand';
-          this.blit(g, nubSprite('bonk', fr, u.face), x, y);
+          this.blit(g, nubSprite('bonk', fr, u.face, tier.bonk), x, y);
           break;
         }
         case 'haul': {
           const moving = u.s === 'go' || u.s === 'back';
           const fr = moving ? (Math.floor(u.walk / 3) % 2 ? 'walkB' : 'stand') : u.s === 'scoop' ? 'squash' : 'stand';
-          const spr = nubSprite('haul', fr, u.face);
+          const spr = nubSprite('haul', fr, u.face, tier.haul);
           this.blit(g, spr, x, y);
           if (u.carry > 0) {
             g.fillStyle = this.pal.cinder;
@@ -816,13 +916,13 @@ export class Renderer {
         }
         case 'sling': {
           const fr = u.anim > 0 ? 'act' : 'stand';
-          this.blit(g, nubSprite('sling', fr, -1), x, y);
+          this.blit(g, nubSprite('sling', fr, -1, tier.sling), x, y);
           break;
         }
         case 'bellows': {
           const ph = Math.sin(this.time * 6 + u.ph);
           const fr = ph > 0.3 ? 'squash' : 'stand';
-          this.blit(g, nubSprite('bellows', fr, 1), x, y);
+          this.blit(g, nubSprite('bellows', fr, 1, tier.bellows), x, y);
           // bellows prop
           const open = ph > 0.3 ? 1 : 3;
           g.fillStyle = '#7a4a26';
@@ -846,7 +946,7 @@ export class Renderer {
           g.fillRect(kx, ky + 1, 1, 2);
           g.fillStyle = '#e0533d';
           g.fillRect(kx, ky - 2, 1, 2);
-          this.blit(g, nubSprite('kite', 'stretch', u.face), x, y);
+          this.blit(g, nubSprite('kite', 'stretch', u.face, tier.kite), x, y);
           if (u.carry > 0) {
             g.fillStyle = this.pal.cinder;
             g.fillRect(x - 2, y, 5, 2);
@@ -855,14 +955,14 @@ export class Renderer {
         }
         case 'dig': {
           const fr = u.digging && Math.sin(this.time * 10 + u.ph) > 0 ? 'squash' : 'stand';
-          this.blit(g, nubSprite('dig', fr, u.face), x, y + 4);
+          this.blit(g, nubSprite('dig', fr, u.face, tier.dig), x, y + 4);
           if (u.digging && !lowFx && rnd() < 0.08) this.puff(x, GROUND - surfaceHeight(S, x), 1, this.pal.dirt, 25);
           break;
         }
         case 'boulder': {
           const moving = u.s === 'walk' && Math.abs(u.x - u.tx) > 0.5;
           const fr = u.s === 'push' ? (Math.floor(u.walk / 3) % 2 ? 'walkB' : 'squash') : moving ? (Math.floor(u.walk / 3) % 2 ? 'walkB' : 'stand') : 'stand';
-          this.blit(g, nubSprite('boulder', fr, u.s === 'push' ? -1 : u.face), x, y);
+          this.blit(g, nubSprite('boulder', fr, u.s === 'push' ? -1 : u.face, tier.boulder), x, y);
           if (u.s === 'push' && u.br > 0) {
             const bx = x - u.br - 3;
             const by = Math.round(surfaceY(S, bx) - u.br);
@@ -1098,6 +1198,7 @@ function surfaceHeight(S, x) {
 // Simple procedural buildings (rects), drawn on the ground line.
 function drawBuilding(g, id, x, p, t, S) {
   const y = GROUND;
+  const L = (u) => S.b[id].up[u] || 0;
   const wood = '#5d3d27';
   const woodL = '#7d5636';
   const roof = shade(p.snow, -0.05);
@@ -1115,6 +1216,17 @@ function drawBuilding(g, id, x, p, t, S) {
       g.fillRect(x - 3, y - 7, 6, 7);
       g.fillStyle = NUB_COLORS.accent.haul;
       g.fillRect(x + 5, y - 9, 4, 3);
+      // Bigger Baskets: baskets stacked by the door; Sleds: a sled parked outside
+      for (let k = 0; k < Math.min(3, Math.floor(L('baskets') / 3)); k++) {
+        g.fillStyle = k % 2 ? '#a8763c' : NUB_COLORS.accent.haul;
+        g.fillRect(x - 16 + (k % 2) * 4, y - 3 - Math.floor(k / 2) * 3, 3, 3);
+      }
+      if (L('sleds')) {
+        g.fillStyle = woodL;
+        g.fillRect(x + 12, y - 3, 7, 2);
+        g.fillStyle = '#cfd6e6';
+        g.fillRect(x + 11, y - 1, 9, 1);
+      }
       break;
     case 'bonk':
       g.fillStyle = stone;
@@ -1127,6 +1239,14 @@ function drawBuilding(g, id, x, p, t, S) {
       g.fillRect(x + 9, y - 26, 1, 14);
       g.fillStyle = NUB_COLORS.accent.bonk;
       g.fillRect(x + 10, y - 26 + (Math.sin(t * 3) > 0 ? 0 : 1), 6, 4);
+      // Harder Heads: a second banner, then a third
+      for (let k = 1; k <= Math.min(2, Math.floor(L('heads') / 4)); k++) {
+        const bx = x - 9 - (k - 1) * 4;
+        g.fillStyle = '#3a3040';
+        g.fillRect(bx, y - 22 - k * 2, 1, 10 + k * 2);
+        g.fillStyle = k === 1 ? '#c04434' : '#ffcf6a';
+        g.fillRect(bx - 4, y - 22 - k * 2 + (Math.sin(t * 3 + k) > 0 ? 0 : 1), 4, 3);
+      }
       break;
     case 'sling':
       g.fillStyle = wood;
@@ -1136,6 +1256,12 @@ function drawBuilding(g, id, x, p, t, S) {
       circle(g, x + 2, y - 3, 2);
       circle(g, x - 3, y - 2, 2);
       circle(g, x, y - 6, 2);
+      // Packed Snow: the snowball pile grows into a pyramid beside the yard
+      {
+        const balls = Math.min(6, Math.floor(L('packed') / 2));
+        const spots = [[16, -2], [20, -2], [24, -2], [18, -5], [22, -5], [20, -8]];
+        for (let k = 0; k < balls; k++) circle(g, x + spots[k][0], y + spots[k][1], 2);
+      }
       break;
     case 'bellows': {
       g.fillStyle = stone;
@@ -1146,10 +1272,14 @@ function drawBuilding(g, id, x, p, t, S) {
       g.fillStyle = `rgba(255,140,50,${glow.toFixed(3)})`;
       g.fillRect(x - 5, y - 8, 6, 4);
       g.fillStyle = stoneL;
-      g.fillRect(x + 4, y - 24, 4, 9);
-      if (Math.sin(t * 2) > 0.5) {
-        g.fillStyle = 'rgba(200,200,210,0.4)';
-        g.fillRect(x + 5, y - 28 - Math.floor((t * 10) % 4), 2, 2);
+      // Big Lungs: the chimney grows taller and smokes more
+      const lungs = L('lungs');
+      const chim = 9 + Math.min(6, lungs);
+      g.fillRect(x + 4, y - 15 - chim, 4, chim);
+      for (let k = 0; k <= Math.min(3, Math.floor(lungs / 2)); k++) {
+        const ph = (t * 0.8 + k * 0.29) % 1;
+        g.fillStyle = `rgba(200,200,210,${(0.45 * (1 - ph)).toFixed(3)})`;
+        g.fillRect(x + 5 + Math.round(Math.sin(ph * 5 + k) * 2), y - 17 - chim - Math.floor(ph * 12), 2, 2);
       }
       break;
     }
@@ -1162,6 +1292,17 @@ function drawBuilding(g, id, x, p, t, S) {
       g.fillRect(x - 8, y - 33, 3, 3);
       g.fillStyle = '#4fa3e0';
       g.fillRect(x + 5, y - 33, 3, 3);
+      // Tailwind: practice kites flying on strings above the roost
+      for (let k = 0; k < Math.min(3, L('tail')); k++) {
+        const kx = x - 10 + k * 10;
+        const ky = y - 48 - (k % 2) * 6 + Math.round(Math.sin(t * 2 + k * 1.3) * 2);
+        g.fillStyle = 'rgba(255,255,255,0.35)';
+        for (let s = 0; s < 6; s++) g.fillRect(Math.round(x + (kx - x) * (s / 6)), Math.round(y - 34 + (ky + 3 - (y - 34)) * (s / 6)), 1, 1);
+        g.fillStyle = k === 1 ? '#4fa3e0' : NUB_COLORS.accent.kite;
+        g.fillRect(kx - 1, ky - 1, 3, 1);
+        g.fillRect(kx - 2, ky, 5, 2);
+        g.fillRect(kx - 1, ky + 2, 3, 1);
+      }
       break;
     case 'dig':
       g.fillStyle = p.dirt;
@@ -1171,6 +1312,20 @@ function drawBuilding(g, id, x, p, t, S) {
       g.fillStyle = NUB_COLORS.accent.dig;
       g.fillRect(x + 5, y - 7, 1, 4);
       g.fillRect(x + 4, y - 8, 3, 1);
+      // Sharp Claws: lanterns at the tunnel mouth (then a second); Twin Tunnels: a second mouth
+      for (let k = 0; k < Math.min(2, Math.floor(L('claws') / 3)); k++) {
+        const lx = x - 6 + k * 12;
+        g.fillStyle = '#2a1e18';
+        g.fillRect(lx, y - 7, 1, 4);
+        g.fillStyle = `rgba(255,214,140,${(0.75 + 0.25 * Math.sin(t * 4 + k)).toFixed(3)})`;
+        g.fillRect(lx, y - 8, 1, 1);
+      }
+      if (L('twin')) {
+        g.fillStyle = p.dirt;
+        for (let i = 0; i < 4; i++) g.fillRect(x + 12 + i, y - 1 - i, 10 - i * 2, 1);
+        g.fillStyle = '#120a0a';
+        g.fillRect(x + 15, y - 3, 4, 3);
+      }
       break;
     case 'boulder':
       g.fillStyle = p.shade;
@@ -1178,6 +1333,14 @@ function drawBuilding(g, id, x, p, t, S) {
       g.fillStyle = '#eef6ff';
       circle(g, x - 3, y - 11, 3);
       circle(g, x + 3, y - 10, 2);
+      // Heavier Snow: a great snowball waits on the hill, growing with the upgrade
+      if (L('heavy') >= 2) {
+        const rr = Math.min(7, 3 + Math.floor(L('heavy') / 3));
+        g.fillStyle = '#a9bfd8';
+        circle(g, x + 9, y - rr - 1, rr);
+        g.fillStyle = '#eef6ff';
+        circle(g, x + 8, y - rr - 2, Math.max(1, rr - 1.5));
+      }
       break;
     case 'wisp':
       for (let i = 0; i < 5; i++) {
@@ -1186,8 +1349,11 @@ function drawBuilding(g, id, x, p, t, S) {
         const sy = y - 1 + Math.round(Math.sin(a) * 2);
         g.fillStyle = stone;
         g.fillRect(sx - 1, sy - 7, 3, 7);
-        g.fillStyle = `rgba(160,245,255,${(0.4 + 0.3 * Math.sin(t * 2 + i)).toFixed(3)})`;
-        g.fillRect(sx, sy - 6, 1, 2);
+        // Bright Wisps: more of the standing stones light up, and brighter
+        const lit = i < 1 + Math.min(4, L('bright'));
+        const glow = lit ? 0.55 + 0.35 * Math.sin(t * 2 + i) : 0.15;
+        g.fillStyle = `rgba(160,245,255,${glow.toFixed(3)})`;
+        g.fillRect(sx, sy - 6, 1, lit && L('bright') >= 5 ? 4 : 2);
       }
       break;
     default:
