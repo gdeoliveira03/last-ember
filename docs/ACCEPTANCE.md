@@ -77,7 +77,7 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | F11 | PASS | `sim.test.js` F11 (stoke split, clamp, Spring), spill Warmth and poke Heat, Thaw gifts. |
 | F12 | PASS | 2·Σk² Starlight; resets run; keeps meta/stats/settings/hints; browser confirm modal. |
 | F13 | PASS | Automation tests incl. toggles; Hearth Keeper; browser Poking Pal. |
-| B1 | PASS | 6h32m–7h13m (3 seeds, after the Group 3 perks / combos / gifts re-tune). |
+| B1 | PASS | 6h18m–6h37m (3 seeds, with valley events). |
 | B2 | PASS | First buy 13–16 s; 5 buys in 3 min; first Thaw ≈ 12 min. |
 | B3 | PASS | Max gap 7.3–9.1 min. |
 | B4 | PASS | All 8 unit types hired; each ≥ 14% of its category at some point. |
@@ -97,6 +97,16 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | U8 | PASS | Space pokes (wall-clock throttled), S catches a Sunmote, 1–5 switch tabs, ←/→ inside the tab bar; all controls are focusable buttons (unaffordable rows use aria-disabled), dialogs trap and restore focus. |
 | C1 | PASS | No dependencies in package.json. |
 | C2 | PASS | Grep test: no DOM / Date.now / Math.random in `src/sim`. |
+
+### Relaxed-player pacing (`npm run relaxed`)
+Real days to finish when the player only visits on a schedule (offline at 50%, ≤12 h and one Thaw per absence), measured before valley events (which speed play up ~4%):
+
+| Schedule | Real days | Hours played |
+|---|---|---|
+| Focused weekend (2 × 4 h) | 0.8 | 6.9 |
+| Work-day glances (5 min hourly + 1 h evening) | 2.5 | 3.7 |
+| Check-ins (4 × 20 min) | 3.5 | 4.3 |
+| Evenings (1 × 2 h) | 3.8 | 6.0 |
 
 ### Notable issues found and fixed during review
 * Offline time while the tab stayed open across a laptop sleep was measured with performance.now(), which stands still during sleep on macOS (13 h away showed as 24 min) → long gaps now use the wall clock too.

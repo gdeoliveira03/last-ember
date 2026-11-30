@@ -3,6 +3,7 @@ import {
   BUILDINGS, UNIT, UNIT_TYPES, GROUND, EMBER_X, EMBER_Y, EMBER_R, HEAP_X0, HEAP_X1, COL_W, NCOLS,
   HEAP_MAX_H, HOARD_X, GRAVITY, MAX_SPARKS, MAX_THAW, CHILL_DECAY, HEAT_YIELD, CRACK_MIN_HEAT,
   CRACK_HEAT_COST, CRACK_MULT, SUNMOTE, BUFFS, OFFLINE_MIN_SEC, OFFLINE_MAX_SEC, POKE_HEAT, LONG_WINTER_MULT,
+  VALLEY, VALLEY_EVENTS,
   thawThreshold,
 } from '../config.js';
 import { rand, randRange, randInt } from './rng.js';
@@ -161,6 +162,7 @@ export function step(S, dt) {
   updatePackets(S, st2, dt);
   updateHeap(S, st2, dt);
   updateSunmote(S, st2, dt);
+  updateValley(S, st2, dt);
   updateRates(S, dt);
   checkThaw(S);
 
@@ -931,6 +933,45 @@ function updateSunmote(S, st, dt) {
     m.active = { t: 0, ph: rand(S) * TAU };
     S.events.push({ type: 'sunmote' });
   }
+}
+
+// ---------------------------------------------------------------- valley events
+function updateValley(S, st, dt) {
+  const v = S.valley;
+  if (v.id) {
+    v.t -= dt;
+    if (v.id === 'blizzard') S.chill = st.maxChill;
+    if (v.id === 'meteor') {
+      v.acc = (v.acc || 0) + dt;
+      while (v.acc >= 0.4) {
+        v.acc -= 0.4;
+        // a shooting star: sparks arc from the sky onto the heap
+        const x = HEAP_X0 + rand(S) * (HEAP_X1 - HEAP_X0);
+        strike(S, st, Math.max(st.pokeDmg, st.dps * 0.12), x, 40 + rand(S) * 50, 'meteor');
+      }
+    }
+    if (v.t <= 0) {
+      S.events.push({ type: 'valleyEnd', id: v.id });
+      v.id = null;
+      v.t = 0;
+      v.acc = 0;
+      v.timer = randRange(S, VALLEY.minGap, VALLEY.maxGap);
+      S._dirty = true;
+    }
+    return;
+  }
+  if (S.ended || S.thaw < 1) return;
+  v.timer -= dt;
+  if (v.timer > 0) return;
+  // Only events whose mechanics the player has met.
+  const pool = VALLEY_EVENTS.filter((e) => (e.id !== 'blizzard' || S.b.sling.count > 0) && (e.id !== 'aurora' || S.stats.sunmotes > 0 || S.meta.runs > 1));
+  const e = pool[randInt(S, pool.length)];
+  v.id = e.id;
+  v.t = e.dur;
+  v.acc = 0;
+  S._dirty = true;
+  if (e.id === 'aurora' && !S.sunmote.active) S.sunmote.timer = Math.min(S.sunmote.timer, 4);
+  S.events.push({ type: 'valleyStart', id: e.id });
 }
 
 export const SUNMOTE_BUFFS = ['frenzy', 'rush', 'windfall', 'blaze', 'rally', 'harvest', 'gust'];

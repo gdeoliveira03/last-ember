@@ -1,7 +1,7 @@
 // DOM user interface. Builds each tab once per "structure signature" and updates the
 // dynamic bits (text, disabled state) at ~8 Hz.
 import {
-  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX, CHALLENGES, HEARTH_COMBOS,
+  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX, CHALLENGES, HEARTH_COMBOS, VALLEY_EVENTS,
   BUFFS, NUBS_PER_BURROW, UNIT_TYPES,
 } from '../config.js';
 import * as E from '../sim/economy.js';
@@ -201,6 +201,21 @@ function effectNow(S, id) {
   const e = EFFECT[id];
   return e ? `${e[1](getStats(S)[e[0]])} ${e[2]}` : null;
 }
+
+// A line of story for each Thaw, shown in its banner.
+const THAW_STORY = [
+  '',
+  'Drip… drip… The oldest Nub hasn’t heard that sound in years.',
+  'The snow turns soft and grey. The Nubs make terrible slush angels.',
+  'Mud everywhere. The Nubs have never been happier.',
+  'A tiny green shoot pokes through. Nobody is allowed to step on it.',
+  'Streams wake up and chatter down the hills. The Haulers hum along.',
+  'Buds swell on every branch. Something new glimmers in the woods.',
+  'A bird lands on the Hoard, looks at the Nubs, and sings anyway.',
+  'Petals drift onto the heap and sizzle. The Ember seems to like it.',
+  'A warm wind rolls in from the south. Spring is close enough to smell.',
+  'Spring! The Nubs dance in the meadow. Now, about that Ember…',
+];
 
 // ------------------------------------------------------------------ spoiler guard
 // Nothing names a mechanic before the player has met it: future Nubs and buildings, Sunmotes,
@@ -424,7 +439,8 @@ export class UI {
     setText(el.coals, `♦ ${S.heartcoals}`);
     el.star.hidden = S.meta.starlightEarned === 0;
     setText(el.star, `✦ ${fmt(S.meta.starlight)}`);
-    const bt = S.buffs.map((b) => `${BUFFS[b.id].name} ${Math.ceil(b.t)}s`).join('  ');
+    const vEv = S.valley.id && VALLEY_EVENTS.find((x) => x.id === S.valley.id);
+    const bt = [...(vEv ? [`${vEv.name} ${Math.ceil(S.valley.t)}s`] : []), ...S.buffs.map((b) => `${BUFFS[b.id].name} ${Math.ceil(b.t)}s`)].join('  ');
     setText(el.buffs, bt);
     const can = E.checkRekindle(S).ok;
     if (can && el.rek.hidden && this.hudShown) el.rek.classList.add('arrive');
@@ -1732,12 +1748,13 @@ export class UI {
 
   toast(msg, kind = '') {
     if (kind === 'thaw') this.logEvent(`Thaw ${msg.level}: ${msg.name} · ${msg.sub}`, 'thaw');
+    else if (kind === 'valley') this.logEvent(`${msg.name}: ${msg.sub}`, 'gold');
     else if (msg !== 'Saved') this.logEvent(msg, kind);
     if (this.heldToasts) {
       this.heldToasts.push([msg, kind]);
       return;
     }
-    if (kind === 'thaw') {
+    if (kind === 'thaw' || kind === 'valley') {
       this.showThawBanner(msg);
       return;
     }
@@ -1749,17 +1766,20 @@ export class UI {
   }
 
   // A short celebration across the valley when a Thaw lands (also announced to screen readers).
-  showThawBanner({ level, name, sub }) {
+  showThawBanner({ level, name, sub, story = '', kicker = null, small = false }) {
     const el = this.bannerEl || (this.bannerEl = document.getElementById('thaw-banner'));
-    el.replaceChildren(
-      h('div', { class: 'tb-kicker' }, `Thaw ${level} of ${MAX_THAW}`),
+    el.classList.toggle('small', small);
+    el.replaceChildren(...[
+      h('div', { class: 'tb-kicker' }, kicker || `Thaw ${level} of ${MAX_THAW}`),
       h('div', { class: 'tb-name' }, name),
-      h('div', { class: 'tb-sub' }, sub));
+      story ? h('div', { class: 'tb-story' }, story) : null,
+      h('div', { class: 'tb-sub' }, sub),
+    ].filter(Boolean)); // (replaceChildren would print a null as text)
     el.hidden = false;
     el.classList.remove('on');
     void el.offsetWidth;
     el.classList.add('on');
-    const bar = this.hudEl?.warmFill?.parentElement;
+    const bar = !small && this.hudEl?.warmFill?.parentElement;
     if (bar) {
       bar.classList.remove('thawed');
       void bar.offsetWidth;
@@ -1933,7 +1953,7 @@ export class UI {
             for (const u of BUILDINGS[b].upgrades) if (u.req === ev.level) unl.push(`${u.name} (${BUILDINGS[b].unit}s)`);
           }
           for (const hd of HEARTH) if (hd.req === ev.level) unl.push(`${hd.name} (Hearth)`);
-          this.toast({ level: ev.level, name: THAW_NAMES[ev.level], sub: ['Cinders worth ×3', '+1 Heartcoal', ...(unl.length ? [`New: ${unl.join(', ')}`] : [])].join(' · ') }, 'thaw');
+          this.toast({ level: ev.level, name: THAW_NAMES[ev.level], story: THAW_STORY[ev.level] || '', sub: ['Cinders worth ×3', '+1 Heartcoal', ...(unl.length ? [`New: ${unl.join(', ')}`] : [])].join(' · ') }, 'thaw');
           if (ev.level === REKINDLE_MIN_THAW && S.meta.runs === 1) this.toast('The stars stir… Rekindling is now possible (Stars tab).', 'star');
           if (ev.level === MAX_THAW) this.toast('Spring! The Sunspire can be built.', 'big');
           break;
@@ -1959,6 +1979,11 @@ export class UI {
           const ch = ev.challenge && CHALLENGES.find((c) => c.id === ev.challenge);
           this.toast(ch ? `${ch.name} begins: ${ch.desc} Reach Thaw ${MAX_THAW} to finish it.${ev.gain ? ` (+${ev.gain} ✦)` : ''}`
             : `Rekindled: +${ev.gain} Starlight. A new winter begins.`, 'star');
+          break;
+        }
+        case 'valleyStart': {
+          const ve = VALLEY_EVENTS.find((x) => x.id === ev.id);
+          if (ve) this.toast({ kicker: 'Valley event', name: ve.name, sub: ve.desc, small: true }, 'valley');
           break;
         }
         case 'achievement': {

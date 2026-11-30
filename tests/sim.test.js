@@ -9,7 +9,7 @@ import { createState, serialize, deserialize } from '../src/sim/state.js';
 import { step, poke, clickSunmote, applyOffline, doThaw, inFlightPieces, carriedPieces, heapFill, deposit, thawNeed } from '../src/sim/world.js';
 import { ACHIEVEMENTS } from '../src/sim/achievements.js';
 import { tick } from '../src/sim/game.js';
-import { getStats, idleNubs, totalNubs } from '../src/sim/stats.js';
+import { getStats, computeStats, idleNubs, totalNubs } from '../src/sim/stats.js';
 import * as E from '../src/sim/economy.js';
 import { runBot } from '../tools/bot.js';
 
@@ -604,4 +604,39 @@ test('Group 3: start perks, Hearth combos and new Sunmote gifts', () => {
   }
   assert.ok(seen.has('harvest') && seen.has('gust') && seen.has('rally'), 'all new gifts appear');
   assert.ok(G.acc.deposited >= dep0);
+});
+
+test('Valley events: start after Thaw 1, apply their effect, end, and only use met mechanics', () => {
+  const S = createState(41);
+  S.valley.timer = 0.01;
+  run(S, 1);
+  assert.equal(S.valley.id, null, 'nothing before Thaw 1');
+  S.thaw = 1;
+  S._dirty = true;
+  const seen = new Set();
+  for (let k = 0; k < 40; k++) {
+    S.valley.id = null;
+    S.valley.timer = 0.001;
+    step(S, 1 / 60);
+    const id = S.valley.id;
+    assert.ok(id, 'an event started');
+    seen.add(id);
+    assert.notEqual(id, 'blizzard', 'no Blizzard before any Slinger');
+    assert.notEqual(id, 'aurora', 'no Aurora before the first Sunmote');
+    if (id === 'warmfront') assert.ok(Math.abs(getStats(S).burnRate / computeStats({ ...S, valley: { id: null } }).burnRate - 2) < 1e-9);
+  }
+  assert.ok(seen.has('meteor') && seen.has('warmfront'));
+  // events end and schedule the next one
+  S.valley.id = 'meteor';
+  S.valley.t = 0.5;
+  const sp0 = S.acc.spawned;
+  run(S, 1);
+  assert.equal(S.valley.id, null);
+  assert.ok(S.valley.timer > 300, 'next one 6–12 min away');
+  assert.ok(S.acc.spawned > sp0, 'meteors spawned sparks');
+  // saved and restored
+  S.valley.id = 'warmfront';
+  S.valley.t = 12;
+  const T = deserialize(JSON.parse(JSON.stringify(serialize(S))));
+  assert.deepEqual({ id: T.valley.id, t: T.valley.t }, { id: 'warmfront', t: 12 });
 });

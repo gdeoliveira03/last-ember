@@ -59,6 +59,14 @@ export const CRACK_HEAT_COST = 6;
 export const CRACK_MULT = 0.06; // crack dmg = sling dmg * heat * CRACK_MULT
 
 export const SUNMOTE = { minGap: 150, maxGap: 270, life: 12 };
+// Valley events: from Thaw 1, one every 6–12 minutes of play, each lasting about a minute.
+export const VALLEY = { minGap: 360, maxGap: 720, firstGap: 300 };
+export const VALLEY_EVENTS = [
+  { id: 'blizzard', name: 'Blizzard', dur: 60, desc: 'Snow sweeps the valley: the Ember stays fully chilled and snowballs hit 50% harder.' },
+  { id: 'aurora', name: 'Aurora Night', dur: 90, desc: 'Lights dance across the sky: Sunmotes drift by far more often.' },
+  { id: 'meteor', name: 'Meteor Shower', dur: 40, desc: 'Shooting stars rain sparks onto the heap.' },
+  { id: 'warmfront', name: 'Warm Front', dur: 60, desc: 'A warm breeze rolls in: the heap burns twice as fast.' },
+];
 export const BUFFS = {
   frenzy: { name: 'Frenzy', dur: 20, desc: 'Each hit knocks loose 4× the cinders' },
   rush: { name: 'Rush', dur: 30, desc: 'Collectors work 2.5× faster' },

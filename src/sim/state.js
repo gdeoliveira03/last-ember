@@ -1,6 +1,6 @@
 // Game state creation and (de)serialisation. Only plain data is persisted; entities
 // (units, sparks, …) are transient and rebuilt from unit counts on load.
-import { BUILDINGS, BUILDING_ORDER, NCOLS, START_BURROWS, VERSION, HEARTH, MAX_THAW, MAX_BURROWS, NUBS_PER_BURROW, START_CINDERS, PERKS, STOKE_MAX, CHALLENGES } from '../config.js';
+import { BUILDINGS, BUILDING_ORDER, NCOLS, START_BURROWS, VERSION, HEARTH, MAX_THAW, MAX_BURROWS, NUBS_PER_BURROW, START_CINDERS, PERKS, STOKE_MAX, CHALLENGES, VALLEY, VALLEY_EVENTS } from '../config.js';
 import { initTransient, inFlightPieces, carriedPieces } from './world.js';
 import { ACHIEVEMENTS } from './achievements.js';
 
@@ -78,6 +78,7 @@ export function createState(seed = 12345) {
     runStart: 0,
     meta: defaultMeta(),
     challenge: null, // challenge id for this winter, or null
+    valley: { timer: VALLEY.firstGap, id: null, t: 0 }, // valley event: time to the next one, or the one running
   };
   initTransient(S);
   return S;
@@ -115,6 +116,7 @@ export function serialize(S) {
     acc: { ...S.acc, lost: S.acc.lost + transit },
     stats: { ...S.stats, thawTimes: [...S.stats.thawTimes] },
     challenge: S.challenge,
+    valley: { timer: S.valley.timer, id: S.valley.id, t: S.valley.t },
     rate: { ...S.rate },
     settings: { ...S.settings },
     hints: { ...S.hints },
@@ -227,6 +229,10 @@ export function deserialize(data) {
   S.runStart = Math.max(0, num(data.runStart, 0));
   S.meta = readMeta(data.meta);
   S.challenge = CHALLENGES.some((c) => c.id === data.challenge) ? data.challenge : null;
+  if (data.valley && typeof data.valley === 'object') {
+    const ok = VALLEY_EVENTS.some((e) => e.id === data.valley.id);
+    S.valley = { timer: Math.max(0, num(data.valley.timer, VALLEY.firstGap)), id: ok ? data.valley.id : null, t: ok ? Math.max(0, num(data.valley.t)) : 0 };
+  }
   // Saves from before finishedAt existed: a built Sunspire means the game was finished.
   if (!S.meta.finishedAt && S.ended) S.meta.finishedAt = S.ended.playTime || 1;
   // Units must never exceed nubs; a unit count implies its building exists.

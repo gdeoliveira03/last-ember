@@ -132,6 +132,10 @@ export class Renderer {
             if (!lowFx || rnd() < 0.3) this.puff(ev.x, ev.y, 2, '#ffd9a0', 30);
           } else if (ev.src === 'sling') {
             this.puff(ev.x, ev.y, lowFx ? 2 : 4, '#e8f4ff', 40);
+          } else if (ev.src === 'meteor') {
+            // a shooting star streaks down to where its sparks start
+            this.line(ev.x + 26, ev.y - 34, ev.x, ev.y, '#fff1b8');
+            this.puff(ev.x, ev.y, lowFx ? 2 : 5, '#ffe9a8', 50);
           }
           break;
         case 'crack':
@@ -457,7 +461,7 @@ export class Renderer {
     this.drawHighlight(g, S);
     this.drawSunmote(g, S);
     this.drawFx(g, dt);
-    this.drawPrecip(g, dt);
+    this.drawPrecip(g, dt, S.valley && S.valley.id === 'blizzard');
     this.drawTexts(g, dt);
     this.drawDepositText(S, dt);
     this.drawFinale(g, S, dt);
@@ -475,13 +479,20 @@ export class Renderer {
   drawSkyFx(g, S) {
     const p = this.pal;
     const t = this.time;
-    if (p.aurora > 0.02) {
+    const ev = S.valley && S.valley.id;
+    // Aurora Night lights the sky up whatever the season; a Warm Front tints it gold.
+    const aurora = ev === 'aurora' ? Math.max(p.aurora, 0.9) : p.aurora;
+    if (ev === 'warmfront') {
+      g.fillStyle = 'rgba(255,170,90,0.06)';
+      g.fillRect(0, 0, W, GROUND);
+    }
+    if (aurora > 0.02) {
       g.globalCompositeOperation = 'lighter';
       for (let band = 0; band < 2; band++) {
         g.fillStyle = band ? 'rgb(160,90,255)' : 'rgb(80,255,170)';
         for (let x = 0; x < W; x += 4) {
           const y = 40 + band * 26 + Math.sin(x / 70 + t * 0.25 + band) * 14 + Math.sin(x / 23 + t * 0.6) * 4;
-          const a = p.aurora * (0.05 + 0.05 * Math.sin(x / 40 + t * 0.8 + band * 2));
+          const a = aurora * (0.05 + 0.05 * Math.sin(x / 40 + t * 0.8 + band * 2));
           if (a <= 0.002) continue;
           g.globalAlpha = a;
           g.fillRect(x, Math.floor(y), 4, 18);
@@ -1100,15 +1111,16 @@ export class Renderer {
     g.globalAlpha = 1;
   }
 
-  drawPrecip(g, dt) {
+  drawPrecip(g, dt, blizzard = false) {
     const p = this.pal;
     const n = this.particles === 'low' ? 50 : this.precip.length;
     const t = this.time;
     for (let i = 0; i < n; i++) {
       const f = this.precip[i];
-      if (p.precip === 'snow') {
-        f.y += (10 + f.s * 12) * dt;
-        f.x += Math.sin(t * 0.8 + f.ph) * 6 * dt - 3 * dt;
+      if (p.precip === 'snow' || blizzard) {
+        // a Blizzard drives the snow sideways, fast, in any season
+        f.y += (blizzard ? 45 + f.s * 40 : 10 + f.s * 12) * dt;
+        f.x += blizzard ? -(70 + f.s * 50) * dt : Math.sin(t * 0.8 + f.ph) * 6 * dt - 3 * dt;
         g.fillStyle = `rgba(255,255,255,${(0.35 + f.s * 0.5).toFixed(3)})`;
         g.fillRect(Math.round(f.x), Math.round(f.y), f.s > 0.8 ? 2 : 1, f.s > 0.8 ? 2 : 1);
       } else if (p.precip === 'rain') {

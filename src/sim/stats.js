@@ -70,7 +70,8 @@ export function computeStats(S) {
   st.heapCap =
     HEAP_BASE_CAP * Math.pow(HEAP_CAP_GROWTH, S.thaw) * (1 + 0.4 * L('hoard', 'pit')) *
     (kin(S, 'kite25') ? 1.25 : 1) * (H('bigheap') ? 2 : 1);
-  st.burnRate = BURN_RATE * (kin(S, 'dig10') ? 1.2 : 1);
+  const ev = S.valley && S.valley.id;
+  st.burnRate = BURN_RATE * (kin(S, 'dig10') ? 1.2 : 1) * (ev === 'warmfront' ? 2 : 1);
   st.warmthMult = (H('emberheart') ? 1.5 : 1) * (1 + 0.5 * perk(S, 'warm'));
   st.spillWarmth = (H('ashfall') ? ASHFALL_SPILL_WARMTH : SPILL_WARMTH) * (C('wildfire') ? 2 : 1);
   st.yieldMult = hasBuff(S, 'frenzy') ? 4 : 1;
@@ -91,7 +92,7 @@ export function computeStats(S) {
   st.stoke = st.hasForeman && S.thaw < MAX_THAW ? S.stoke : 0;
 
   // Slingers
-  st.slingDmg = UNIT.sling.dmg * (1 + L('sling', 'packed')) * st.huddle * st.dmgMult;
+  st.slingDmg = UNIT.sling.dmg * (1 + L('sling', 'packed')) * st.huddle * st.dmgMult * (ev === 'blizzard' ? 1.5 : 1);
   st.slingInterval = UNIT.sling.interval * Math.pow(0.92, L('sling', 'arm'));
   st.slingCount = kin(S, 'sling25') ? 2 : 1;
   st.chillPerHit = 1 + L('sling', 'freeze');
@@ -132,7 +133,7 @@ export function computeStats(S) {
   st.pokeDmg = (3 + 3 * L('hoard', 'stick')) * st.huddle * st.dmgMult + POKE_DPS_SHARE * st.dps;
 
   st.buffDurMult = kin(S, 'wisp10') ? 1.5 : 1;
-  st.sunmoteGapMult = H('golden') ? 0.5 : 1;
+  st.sunmoteGapMult = (H('golden') ? 0.5 : 1) * (ev === 'aurora' ? 0.2 : 1);
   st.offlineEff = H('secondwind') ? 1 : 0.5;
 
   for (const k in st) {

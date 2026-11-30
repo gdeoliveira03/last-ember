@@ -214,7 +214,7 @@ export function shouldRekindle(S, lastThawAt, schedule = [4, 6, 8]) {
 const PERK_ORDER = PERKS.map((p) => p.id);
 const AUTO_PERKS = PERKS.filter((p) => p.cat === 'auto').map((p) => p.id);
 
-function buyPerks(S, log) {
+export function buyPerks(S, log) {
   // A sensible player grabs automation as soon as it is affordable, then the cheapest perk.
   for (const id of AUTO_PERKS) {
     if (E.checkPerk(S, id).ok) {
@@ -264,7 +264,7 @@ function record(S, log, what, cost) {
   log.push({ t: S.stats.playTime, kind: 'buy', what, cost });
 }
 
-function decide(S, log, pokeUntil) {
+export function decide(S, log, pokeUntil) {
   if (S.ended) return;
   if (E.checkSunspire(S).ok) {
     E.buildSunspire(S);
