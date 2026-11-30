@@ -77,7 +77,7 @@ Each criterion is binary (pass/fail) and names how it is verified.
 | F11 | PASS | `sim.test.js` F11 (stoke split, clamp, Spring), spill Warmth and poke Heat, Thaw gifts. |
 | F12 | PASS | 2·Σk² Starlight; resets run; keeps meta/stats/settings/hints; browser confirm modal. |
 | F13 | PASS | Automation tests incl. toggles; Hearth Keeper; browser Poking Pal. |
-| B1 | PASS |  6h44m–6h52m (3 seeds, after the spill / stoke / Thaw-gift re-tune). |
+| B1 | PASS | 6h32m–7h13m (3 seeds, after the Group 3 perks / combos / gifts re-tune). |
 | B2 | PASS | First buy 13–16 s; 5 buys in 3 min; first Thaw ≈ 12 min. |
 | B3 | PASS | Max gap 7.3–9.1 min. |
 | B4 | PASS | All 8 unit types hired; each ≥ 14% of its category at some point. |

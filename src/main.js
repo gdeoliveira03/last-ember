@@ -237,6 +237,7 @@ requestAnimationFrame(frame);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') save();
   audio.hold('hidden', document.visibilityState === 'hidden'); // a background tab stays quiet
+  ui.onVisibility(document.visibilityState === 'hidden');
 });
 
 // ---------------------------------------------------------------- one tab at a time

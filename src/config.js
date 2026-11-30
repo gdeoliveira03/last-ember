@@ -24,7 +24,7 @@ export const MAX_THAW = 10;
 export const THAW_VALUE = 3; // cinder value multiplier per thaw
 // Warmth needed for each Thaw (index = current thaw level). Fitted by tools/tune.js so the
 // efficient-player bot (who Rekindles optimally) first reaches each Thaw at TARGET times.
-export const THAW_TABLE = [6580, 324000, 5010000, 19900000, 70800000, 236000000, 2430000000, 5490000000, 40500000000, 111000000000];
+export const THAW_TABLE = [6640, 325000, 5330000, 20700000, 75100000, 264000000, 4690000000, 9340000000, 67900000000, 189000000000];
 export const HEAP_BASE_CAP = 160; // pieces at thaw 0
 export const HEAP_CAP_GROWTH = 2.6; // per thaw
 export const BURN_RATE = 0.03; // fraction of heap pieces burned per second (before heat)
@@ -64,6 +64,9 @@ export const BUFFS = {
   rush: { name: 'Rush', dur: 30, desc: 'Collectors work 2.5× faster' },
   windfall: { name: 'Windfall', dur: 0, desc: 'A pile of free cinders' },
   blaze: { name: 'Blaze', dur: 0, desc: 'The Ember is fully heated, plus a burst of Warmth' },
+  rally: { name: 'Rally', dur: 20, desc: 'Every hit is three times as hard' },
+  harvest: { name: 'Harvest', dur: 0, desc: 'Everything on the heap is carried home at once' },
+  gust: { name: 'Warm Gust', dur: 0, desc: 'A gust of Warmth: a tenth of this Thaw' },
 };
 
 // ---------------------------------------------------------------- buildings & upgrades
@@ -266,6 +269,14 @@ export const HEARTH = [
   { id: 'fever', name: 'Spring Fever', cost: 1, req: 9, desc: 'Every Nub works 25% harder.' },
 ];
 
+// Hearth combos: owning both items of a pair adds a bonus.
+export const HEARTH_COMBOS = [
+  { id: 'steam', a: 'molten', b: 'frostbite', name: 'Steam Burst', desc: 'Cracks hit twice as hard.' },
+  { id: 'bighaul', a: 'deep', b: 'bigheap', name: 'Big Haul', desc: 'Haulers carry 50% more.' },
+  { id: 'wildfire', a: 'emberheart', b: 'ashfall', name: 'Wildfire', desc: 'Spilled cinders give twice the Warmth.' },
+  { id: 'express', a: 'whisper', b: 'tunnels', name: 'Express Lanes', desc: 'Kiters fly and Diggers dig 25% faster.' },
+];
+
 // ---------------------------------------------------------------- rekindle (prestige) & constellation (permanent)
 export const REKINDLE_MIN_THAW = 3;
 export const AUTO_SPEND_FRAC = 0.25; // automation only buys things costing ≤ 25% of current cinders
@@ -293,6 +304,9 @@ export const PERKS = [
   { id: 'heart', name: 'Warm Start', cat: 'start', cost: [15, 2], max: 3, req: { best: 4 }, desc: 'Each run starts with 1 extra Heartcoal.' },
   { id: 'autohearth', name: 'Hearth Keeper', cat: 'auto', cost: [20, 1], max: 1, req: { best: 5 }, desc: 'Buys back last run’s Hearth upgrades for you as Heartcoals come in.' },
   { id: 'autoup', name: 'Tinker Guild', cat: 'auto', cost: [35, 1], max: 1, req: { best: 5 }, desc: 'Buys upgrades for you (switch it on or off per building). It never spends more than a quarter of your cinders at once.' },
+  { id: 'whistle', name: 'Foreman’s Line', cat: 'start', cost: [8, 1], max: 1, req: { best: 3 }, desc: 'Every run starts with the Foreman’s Whistle.' },
+  { id: 'tools', name: 'Heirloom Tools', cat: 'start', cost: [12, 2], max: 3, req: { best: 4 }, desc: 'Every run starts with a free level of each building’s first upgrade (one more per level).' },
+  { id: 'pouch', name: 'Heartcoal Pouch', cat: 'start', cost: [25, 2], max: 2, req: { best: 5 }, desc: 'Up to 2 unspent Heartcoals carry over to the next run (2 more per level).' },
   { id: 'headstart', name: 'Ember Memory', cat: 'start', cost: [40, 2.2], max: 3, req: { best: 5 }, desc: 'Each run starts one Thaw ahead, with that Thaw’s Heartcoal.' },
 ];
 

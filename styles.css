@@ -259,6 +259,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ep-stat span { color: var(--muted); }
 .ep-h { margin: var(--sp-5) 0 var(--sp-2) !important; font-weight: 800; color: var(--ember2); }
 
+/* Hearth combos */
+.combos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); font-size: var(--fs-sm); }
+.combos li { display: flex; flex-direction: column; gap: 2px; }
+.combos li.on b { color: var(--good); }
+/* Income chart */
+canvas.income { width: 100%; height: auto; display: block; margin: var(--sp-2) 0 var(--sp-3); background: rgba(10, 8, 16, 0.35); border-radius: var(--r-md); }
+
 /* Another tab has the game */
 .paused { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(4, 2, 8, 0.82); }
 .paused[hidden] { display: none; }

@@ -397,6 +397,8 @@ export function startChallenge(S, id) {
 
 function newWinter(S, gain, challenge) {
   const meta = S.meta;
+  // Heartcoal Pouch: some unspent Heartcoals come along (not into Bare Hands, where perks sleep).
+  const carry = challenge === 'bare' ? 0 : Math.min(S.heartcoals, 2 * (meta.perks.pouch || 0));
   meta.starlight += gain;
   meta.starlightEarned += gain;
   meta.runs += 1;
@@ -417,6 +419,8 @@ function newWinter(S, gain, challenge) {
   S.challenge = challenge;
   applyRunStartPerks(S, builtBefore);
   S.burrows = Math.min(S.burrows, burrowCap(S));
+  S.heartcoals += carry;
+  S.heartcoalsEarned += carry;
   initTransient(S);
   S.events.push({ type: 'rekindle', gain, challenge });
   return { ok: true, gain };
@@ -432,6 +436,13 @@ function applyRunStartPerks(S, builtBefore) {
   S.thaw = head;
   S.heartcoals = head + (P.heart || 0);
   S.heartcoalsEarned = S.heartcoals;
+  if (P.whistle) S.b.haul.up.foreman = 1;
+  if (P.tools) {
+    for (const b of Object.keys(BUILDINGS)) {
+      const first = BUILDINGS[b].upgrades[0];
+      if (first && first.id !== 'foreman') S.b[b].up[first.id] = Math.max(S.b[b].up[first.id] || 0, P.tools);
+    }
+  }
   if (head > 0) {
     // Buildings unlocked by the skipped thaws are free to build as usual.
   }

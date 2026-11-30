@@ -933,7 +933,7 @@ function updateSunmote(S, st, dt) {
   }
 }
 
-export const SUNMOTE_BUFFS = ['frenzy', 'rush', 'windfall', 'blaze'];
+export const SUNMOTE_BUFFS = ['frenzy', 'rush', 'windfall', 'blaze', 'rally', 'harvest', 'gust'];
 
 export function clickSunmote(S) {
   const m = S.sunmote;
@@ -954,6 +954,18 @@ export function clickSunmote(S) {
   } else if (id === 'blaze') {
     S.heat = 100;
     if (S.thaw < MAX_THAW) S.warmth += thawNeed(S) * 0.05;
+  } else if (id === 'harvest') {
+    // Everything on the heap is delivered at once (not counted against collectors' carrying).
+    let pieces = 0;
+    for (let c = 0; c < NCOLS; c++) {
+      pieces += S.heap[c];
+      S.heap[c] = 0;
+    }
+    S.heapTotal = 0;
+    amount = pieces * st.valuePerPiece;
+    deposit(S, st, pieces, 'sunmote', HOARD_X);
+  } else if (id === 'gust') {
+    if (S.thaw < MAX_THAW) S.warmth += thawNeed(S) * 0.1;
   }
   S.stats.sunmotes++;
   const pos = sunmotePos(S);

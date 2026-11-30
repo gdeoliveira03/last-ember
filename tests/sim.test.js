@@ -552,3 +552,56 @@ test('Perk definitions are sane and buildings/upgrades reference real ids', () =
   for (const b of UNIT_TYPES) assert.ok(BUILDINGS[b].hire && BUILDINGS[b].unit, b);
   assert.ok(MAX_SPARKS <= 900);
 });
+
+test('Group 3: start perks, Hearth combos and new Sunmote gifts', () => {
+  // Foreman's Line, Heirloom Tools, Heartcoal Pouch apply at the next run's start
+  const S = createState(31);
+  S.meta.perks.whistle = 1;
+  S.meta.perks.tools = 2;
+  S.meta.perks.pouch = 1;
+  S.thaw = 4;
+  S.heartcoals = 5;
+  S.heartcoalsEarned = 5;
+  assert.equal(E.rekindle(S).ok, true);
+  assert.equal(S.b.haul.up.foreman, 1, 'whistle');
+  assert.equal(S.b.bonk.up.heads, 2, 'tools: first upgrade');
+  assert.equal(S.b.hoard.up.stick, 2);
+  assert.equal(S.heartcoals, 2, 'pouch carries 2');
+  // Combos: both items needed
+  const C = createState(32);
+  C.thaw = 3;
+  C.heartcoals = 10;
+  C.heartcoalsEarned = 10;
+  const cap0 = getStats(C).haulCap;
+  E.buyHearth(C, 'deep');
+  const cap1 = getStats(C).haulCap;
+  assert.ok(Math.abs(cap1 / cap0 - 2) < 1e-9, 'deep alone ×2');
+  E.buyHearth(C, 'bigheap');
+  assert.ok(Math.abs(getStats(C).haulCap / cap1 - 1.5) < 1e-9, 'Big Haul ×1.5 more');
+  // Gifts: Harvest delivers the heap; Warm Gust adds a tenth of the Thaw; Rally triples damage
+  const G = createState(33);
+  for (let c = 0; c < G.heap.length; c++) G.heap[c] = 2;
+  const sum = G.heap.reduce((a, b) => a + b, 0);
+  G.sunmote.active = { t: 1, ph: 0 };
+  const dep0 = G.acc.deposited;
+  // force a gift by trying until each kind has been seen
+  const seen = new Set();
+  for (let i = 0; i < 400 && seen.size < 7; i++) {
+    for (let c = 0; c < G.heap.length; c++) G.heap[c] = 2;
+    G.warmth = 0;
+    G.buffs = [];
+    G._dirty = true;
+    G.sunmote.active = { t: 1, ph: 0 };
+    const d0 = G.acc.deposited;
+    const r = clickSunmote(G);
+    seen.add(r.id);
+    if (r.id === 'harvest') {
+      assert.ok(Math.abs(G.acc.deposited - d0 - sum) < 1e-6, 'harvest delivers the heap');
+      assert.equal(G.heap.reduce((a, b) => a + b, 0), 0);
+    }
+    if (r.id === 'gust') assert.ok(Math.abs(G.warmth - thawNeed(G) * 0.1) < 1e-6);
+    if (r.id === 'rally') assert.ok(Math.abs(getStats(G).dmgMult - 3) < 1e-9);
+  }
+  assert.ok(seen.has('harvest') && seen.has('gust') && seen.has('rally'), 'all new gifts appear');
+  assert.ok(G.acc.deposited >= dep0);
+});

@@ -1,11 +1,11 @@
 // DOM user interface. Builds each tab once per "structure signature" and updates the
 // dynamic bits (text, disabled state) at ~8 Hz.
 import {
-  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX, CHALLENGES,
+  BUILDINGS, BUILDING_ORDER, HEARTH, PERKS, THAW_NAMES, MAX_THAW, SUNSPIRE_COST, REKINDLE_MIN_THAW, CRACK_MIN_HEAT, STOKE_MAX, CHALLENGES, HEARTH_COMBOS,
   BUFFS, NUBS_PER_BURROW, UNIT_TYPES,
 } from '../config.js';
 import * as E from '../sim/economy.js';
-import { computeStats, getStats, idleNubs, totalNubs, kin, activePerks } from '../sim/stats.js';
+import { computeStats, getStats, idleNubs, totalNubs, kin, activePerks, hasCombo } from '../sim/stats.js';
 import { ACHIEVEMENTS } from '../sim/achievements.js';
 import { heapFill, thawNeed } from '../sim/world.js';
 import { fmt, fmtInt, fmtPct, fmtTime, fmtClock, setNumberMode } from './format.js';
@@ -538,6 +538,7 @@ export class UI {
     this.updateHint();
     this.updateGoal();
     this.updateTitle();
+    this.sampleIncome();
     if (!this.nudgeShown && ((this.nudgeT = (this.nudgeT || 0) + 1) % 40 === 0)) this.checkBackupNudge();
   }
 
@@ -1136,11 +1137,49 @@ export class UI {
         maxedLabel: 'OWNED',
         check: () => (hidden() ? { ok: false, code: E.LOCKED, reason: 'Revealed later' } : E.checkHearth(S, def.id)),
         onBuy: () => (hidden() ? { ok: false, code: E.LOCKED, reason: 'Revealed later' } : E.buyHearth(S, def.id)),
-        extra: () => (hidden() ? 'Something you haven’t discovered yet.' : `${tag()}${def.desc}`),
+        extra: () => (hidden() ? 'Something you haven’t discovered yet.' : `${tag()}${def.desc}${this.comboHint(def.id)}`),
       }));
     }
     wrap.append(grid);
+    wrap.append(this.combosCard());
     return wrap;
+  }
+
+  // A Hearth item is "known" once its text names nothing the player hasn't met (and its Thaw has come).
+  hearthKnown(id) {
+    const S = this.S;
+    const def = HEARTH.find((x) => x.id === id);
+    return !!def && (!!S.hearth[id] || (!spoils(S, def.desc) && !(def.req && S.thaw < def.req)));
+  }
+
+  comboHint(id) {
+    const c = HEARTH_COMBOS.find((x) => x.a === id || x.b === id);
+    if (!c) return '';
+    const other = c.a === id ? c.b : c.a;
+    if (!this.hearthKnown(other)) return '';
+    return ` Combo with ${HEARTH.find((x) => x.id === other).name}: ${c.name}.`;
+  }
+
+  // Pairs of Hearth items that add a bonus together (only pairs whose items are both known).
+  combosCard() {
+    const S = this.S;
+    const list = h('ul', { class: 'combos' });
+    this.updaters.push(() => {
+      const known = HEARTH_COMBOS.filter((c) => this.hearthKnown(c.a) && this.hearthKnown(c.b));
+      const key = known.map((c) => `${c.id}:${hasCombo(S, c.id) ? 1 : 0}:${(S.hearth[c.a] ? 1 : 0) + (S.hearth[c.b] ? 1 : 0)}`).join('|');
+      if (list._k === key) return;
+      list._k = key;
+      const nameOf = (id) => HEARTH.find((x) => x.id === id).name;
+      list.replaceChildren(...(known.length ? known.map((c) => {
+        const on = hasCombo(S, c.id);
+        const have = (S.hearth[c.a] ? 1 : 0) + (S.hearth[c.b] ? 1 : 0);
+        return h('li', { class: on ? 'on' : '' },
+          h('b', {}, `${on ? '✓ ' : ''}${c.name}`),
+          h('span', {}, `${nameOf(c.a)} + ${nameOf(c.b)}: ${c.desc}`),
+          h('span', { class: 'muted' }, on ? 'Active' : `${have} of 2 owned`));
+      }) : [h('li', { class: 'muted' }, 'Some Hearth items work even better in pairs. They will show up here as you discover them.')]));
+    });
+    return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Combos'), list);
   }
 
   // -------------------------------------------------------------- stars (prestige)
@@ -1301,7 +1340,7 @@ export class UI {
       dl.append(h('dt', {}, k), dd);
     }
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Statistics'), dl));
-    wrap.append(this.splitCard(), this.runsCard(), this.achievementsCard());
+    wrap.append(this.incomeCard(), this.splitCard(), this.runsCard(), this.achievementsCard());
     const splits = h('ol', { class: 'splits' });
     this.updaters.push(() => {
       const n = S.stats.thawTimes.length + (S.ended ? 1 : 0);
@@ -1312,6 +1351,63 @@ export class UI {
     });
     wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Split times (first reach)'), splits));
     return wrap;
+  }
+
+  // Income over the last hour of this session, sampled every 10 s (log scale: incomes grow fast).
+  sampleIncome() {
+    const now = Date.now();
+    const hist = this.incomeHist || (this.incomeHist = []);
+    if (hist.length && now - hist[hist.length - 1].at < 10000) return;
+    hist.push({ at: now, v: Math.max(0, this.S.rate.cps || 0) });
+    while (hist.length && now - hist[0].at > 3600 * 1000) hist.shift();
+  }
+
+  incomeCard() {
+    const cv = h('canvas', { class: 'income', width: '600', height: '150', role: 'img', 'aria-label': 'Income over the last hour' });
+    const note = h('p', { class: 'muted' });
+    this.updaters.push(() => {
+      const hist = this.incomeHist || [];
+      const last = hist[hist.length - 1];
+      const key = `${hist.length}|${last ? last.at : 0}|${cv.clientWidth}`;
+      if (cv._k === key) return;
+      cv._k = key;
+      const w = Math.max(200, Math.round(cv.clientWidth * (window.devicePixelRatio || 1)));
+      const hh = Math.round(w / 4);
+      if (cv.width !== w) {
+        cv.width = w;
+        cv.height = hh;
+      }
+      const g = cv.getContext('2d');
+      g.clearRect(0, 0, cv.width, cv.height);
+      if (hist.length < 2) {
+        setText(note, 'Collecting… the chart fills in over the next few minutes of play.');
+        return;
+      }
+      const lv = hist.map((p) => Math.log10(Math.max(1, p.v)));
+      let lo = Math.floor(Math.min(...lv));
+      let hi = Math.ceil(Math.max(...lv));
+      if (hi - lo < 1) hi = lo + 1;
+      const t0 = hist[0].at;
+      const span = Math.max(1, last.at - t0);
+      const pad = 6 * (window.devicePixelRatio || 1);
+      const X = (at) => pad + ((at - t0) / span) * (cv.width - pad * 2);
+      const Y = (l) => cv.height - pad - ((l - lo) / (hi - lo)) * (cv.height - pad * 2);
+      g.strokeStyle = 'rgba(163,156,181,0.18)';
+      g.lineWidth = 1;
+      for (let k = lo; k <= hi; k++) {
+        g.beginPath();
+        g.moveTo(pad, Y(k));
+        g.lineTo(cv.width - pad, Y(k));
+        g.stroke();
+      }
+      g.strokeStyle = '#ffcf6a';
+      g.lineWidth = 2 * (window.devicePixelRatio || 1);
+      g.beginPath();
+      hist.forEach((p, i) => (i ? g.lineTo(X(p.at), Y(lv[i])) : g.moveTo(X(p.at), Y(lv[i]))));
+      g.stroke();
+      setText(note, `From ${fmt(hist[0].v)}/s to ${fmt(last.v)}/s over the last ${fmtTime(span / 1000)} (each line is ×10).`);
+    });
+    return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Income, this session'), cv, note);
   }
 
   // Where this run's landed cinders went: carried home, burned for Warmth, spilled.
@@ -1419,6 +1515,17 @@ export class UI {
       this.toggle('Music', () => st.music, (v) => { st.music = v; apply(); }),
       this.toggle('Screen shake', () => st.shake, (v) => { st.shake = v; apply(); }),
       this.toggle('Screen flashes (Thaw, Rekindle)', () => st.flash, (v) => { st.flash = v; apply(); }),
+      'Notification' in window ? this.toggle('Notify me when a Thaw is ready while I’m away', () => st.notify, (v) => {
+        if (!v) {
+          st.notify = false;
+          return;
+        }
+        Notification.requestPermission().then((p) => {
+          st.notify = p === 'granted';
+          if (!st.notify) this.toast('Notifications are blocked for this site in your browser settings.', 'warn');
+          this.update();
+        });
+      }) : null,
       this.toggle('Hints', () => st.hints, (v) => { st.hints = v; apply(); }),
       sel('Particles', 'particles', [['high', 'High'], ['low', 'Low']]),
       sel('Numbers', 'numbers', [['short', '1.23M'], ['sci', '1.23e6']])));
@@ -1476,6 +1583,24 @@ export class UI {
           card.remove();
         } }, 'Later')));
     this.toasts.append(card);
+  }
+
+  // While the tab is hidden the valley doesn't run; offline catch-up happens on return and can
+  // finish at most one Thaw. So when the player leaves, estimate when that Thaw would be ready
+  // (at offline speed) and, if they opted in, notify them then.
+  onVisibility(hidden) {
+    const S = this.S;
+    clearTimeout(this.notifyT);
+    if (!hidden || !S.settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+    if (S.thaw >= MAX_THAW || S.ended || !(S.rate.wps > 0)) return;
+    const eta = (thawNeed(S) - S.warmth) / (S.rate.wps * getStats(S).offlineEff);
+    if (!(eta > 0) || eta > 12 * 3600) return;
+    const next = S.thaw + 1;
+    this.notifyT = setTimeout(() => {
+      try {
+        new Notification('Last Ember', { body: `Thaw ${next} (${THAW_NAMES[next]}) should be ready. Come back to see it.`, icon: 'icons/icon-192.png', tag: 'last-ember-thaw' });
+      } catch { /* some browsers only allow notifications from a service worker */ }
+    }, Math.max(30, eta) * 1000);
   }
 
   // B key: dig Burrows in the current buy mode.
@@ -1826,7 +1951,9 @@ export class UI {
           }
           break;
         case 'buff':
-          this.toast(ev.id === 'windfall' ? `Sunmote: Windfall, +${fmt(ev.amount)} cinders!` : `Sunmote: ${BUFFS[ev.id].name}! ${BUFFS[ev.id].desc}`, 'gold');
+          this.toast(ev.id === 'windfall' ? `Sunmote: Windfall, +${fmt(ev.amount)} cinders!`
+            : ev.id === 'harvest' ? `Sunmote: Harvest! The whole heap was carried home (${fmt(ev.amount)} cinders).`
+              : `Sunmote: ${BUFFS[ev.id].name}! ${BUFFS[ev.id].desc}`, 'gold');
           break;
         case 'rekindle': {
           const ch = ev.challenge && CHALLENGES.find((c) => c.id === ev.challenge);

@@ -16,6 +16,7 @@ export function defaultSettings() {
     hints: true,
     shake: true,
     flash: true, // full-screen flashes (Thaw, Rekindle)
+    notify: false, // notify when a Thaw should be ready while away
     lastBackup: 0, // when the save was last exported (ms)
     backupSnooze: 0, // "Later" on the backup reminder (ms)
   };
@@ -191,7 +192,7 @@ export function deserialize(data) {
     S.sunmote.active = a && typeof a === 'object' ? { t: Math.max(0, num(a.t)), ph: num(a.ph) } : null;
   }
   S.buffs = Array.isArray(data.buffs)
-    ? data.buffs.filter((x) => x && typeof x.id === 'string' && ['frenzy', 'rush'].includes(x.id)).map((x) => ({ id: x.id, t: Math.max(0, num(x.t)) }))
+    ? data.buffs.filter((x) => x && typeof x.id === 'string' && ['frenzy', 'rush', 'rally'].includes(x.id)).map((x) => ({ id: x.id, t: Math.max(0, num(x.t)) }))
     : [];
   S.ended = data.ended && typeof data.ended === 'object'
     ? { playTime: num(data.ended.playTime), simTime: num(data.ended.simTime) } : null;

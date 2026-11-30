@@ -2,7 +2,7 @@
 // Cached on S._stats and recomputed when S._dirty is set.
 import {
   BUILDINGS, UNIT, THAW_VALUE, HEAP_BASE_CAP, HEAP_CAP_GROWTH, BURN_RATE, HUDDLE_PER_NUB,
-  NUBS_PER_BURROW, HEAT_DECAY, BUFFS, UNIT_TYPES, POKE_DPS_SHARE, SPILL_WARMTH, ASHFALL_SPILL_WARMTH, MAX_THAW,
+  NUBS_PER_BURROW, HEAT_DECAY, BUFFS, UNIT_TYPES, POKE_DPS_SHARE, SPILL_WARMTH, ASHFALL_SPILL_WARMTH, MAX_THAW, HEARTH_COMBOS,
 } from '../config.js';
 
 export function lvl(S, b, u) {
@@ -50,22 +50,29 @@ export function idleNubs(S) {
   return totalNubs(S) - usedNubs(S);
 }
 
+/** True when both Hearth items of a combo are owned. */
+export function hasCombo(S, id) {
+  const c = HEARTH_COMBOS.find((x) => x.id === id);
+  return !!c && !!S.hearth[c.a] && !!S.hearth[c.b];
+}
+
 export function computeStats(S) {
   const H = (id) => !!S.hearth[id];
+  const C = (id) => hasCombo(S, id);
   const L = (b, u) => lvl(S, b, u);
   const st = {};
 
   st.huddle = 1 + HUDDLE_PER_NUB * (H('huddle') ? 2 : 1) * totalNubs(S);
   st.valuePerPiece = Math.pow(THAW_VALUE, S.thaw) * (1 + 0.15 * L('hoard', 'polish')) * Math.pow(2, perk(S, 'value'));
   const fever = H('fever') ? 1.25 : 1;
-  st.dmgMult = (1 + 0.5 * perk(S, 'dmg')) * fever;
+  st.dmgMult = (1 + 0.5 * perk(S, 'dmg')) * fever * (hasBuff(S, 'rally') ? 3 : 1);
   st.collMult = (1 + 0.5 * perk(S, 'coll')) * fever;
   st.heapCap =
     HEAP_BASE_CAP * Math.pow(HEAP_CAP_GROWTH, S.thaw) * (1 + 0.4 * L('hoard', 'pit')) *
     (kin(S, 'kite25') ? 1.25 : 1) * (H('bigheap') ? 2 : 1);
   st.burnRate = BURN_RATE * (kin(S, 'dig10') ? 1.2 : 1);
   st.warmthMult = (H('emberheart') ? 1.5 : 1) * (1 + 0.5 * perk(S, 'warm'));
-  st.spillWarmth = H('ashfall') ? ASHFALL_SPILL_WARMTH : SPILL_WARMTH;
+  st.spillWarmth = (H('ashfall') ? ASHFALL_SPILL_WARMTH : SPILL_WARMTH) * (C('wildfire') ? 2 : 1);
   st.yieldMult = hasBuff(S, 'frenzy') ? 4 : 1;
   const rush = hasBuff(S, 'rush') ? 2.5 : 1;
 
@@ -76,7 +83,7 @@ export function computeStats(S) {
   st.molten = H('molten');
 
   // Haulers
-  st.haulCap = UNIT.haul.cap * (1 + L('haul', 'baskets')) * st.huddle * st.collMult * (kin(S, 'haul25') ? 1.5 : 1) * (H('deep') ? 2 : 1);
+  st.haulCap = UNIT.haul.cap * (1 + L('haul', 'baskets')) * st.huddle * st.collMult * (kin(S, 'haul25') ? 1.5 : 1) * (H('deep') ? 2 : 1) * (C('bighaul') ? 1.5 : 1);
   st.haulSpeed = UNIT.haul.speed * (1 + 0.12 * L('haul', 'feet')) * (kin(S, 'bonk10') ? 1.2 : 1) * rush;
   st.sledMult = L('haul', 'sleds') > 0 ? 1.6 : 1;
   st.hasForeman = L('haul', 'foreman') > 0;
@@ -89,7 +96,7 @@ export function computeStats(S) {
   st.slingCount = kin(S, 'sling25') ? 2 : 1;
   st.chillPerHit = 1 + L('sling', 'freeze');
   st.maxChill = (10 + (kin(S, 'sling10') ? 5 : 0)) * (H('frostbite') ? 2 : 1);
-  st.crackMult = (1 + 0.5 * L('bellows', 'sear')) * (H('frostbite') ? 1.5 : 1);
+  st.crackMult = (1 + 0.5 * L('bellows', 'sear')) * (H('frostbite') ? 1.5 : 1) * (C('steam') ? 2 : 1);
 
   // Puffers / heat
   st.heatPerPuffer = UNIT.bellows.heat * (1 + 0.25 * L('bellows', 'lungs'));
@@ -100,11 +107,11 @@ export function computeStats(S) {
   // Kiters
   st.kiteCap = UNIT.kite.cap * (1 + L('kite', 'scoop')) * st.huddle * st.collMult;
   st.kiteSpeed = UNIT.kite.speed * (1 + 0.12 * L('kite', 'tail')) * (kin(S, 'bell10') ? 1.3 : 1) *
-    (H('whisper') ? 1.5 : 1) * rush;
+    (H('whisper') ? 1.5 : 1) * (C('express') ? 1.25 : 1) * rush;
   st.kiteSpill = H('whisper') ? 0 : Math.max(0, UNIT.kite.spill - 0.05 * L('kite', 'frames') - (kin(S, 'kite10') ? 0.1 : 0));
 
   // Diggers
-  st.digRate = UNIT.dig.rate * (1 + L('dig', 'claws')) * st.huddle * st.collMult * (kin(S, 'dig25') ? 1.5 : 1) * (H('tunnels') ? 2 : 1) * (1 + 0.5 * L('dig', 'twin')) * rush;
+  st.digRate = UNIT.dig.rate * (1 + L('dig', 'claws')) * st.huddle * st.collMult * (kin(S, 'dig25') ? 1.5 : 1) * (H('tunnels') ? 2 : 1) * (1 + 0.5 * L('dig', 'twin')) * (C('express') ? 1.25 : 1) * rush;
 
   // Rollers
   st.boulderDmg = UNIT.boulder.dmg * (1 + L('boulder', 'heavy')) * st.huddle * st.dmgMult *
