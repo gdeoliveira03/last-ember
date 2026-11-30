@@ -203,6 +203,13 @@ export function savingText(missing, w, fill) {
 }
 
 // ------------------------------------------------------------------ hints
+// This run: over 75% of landed cinders spilled and under 10% carried home, from Thaw 2 on.
+export function spillHeavy(S) {
+  const a = S.acc;
+  const tot = a.deposited + a.burned + a.lost;
+  return S.thaw >= 2 && tot > 1000 && a.lost / tot > 0.75 && a.deposited / tot < 0.1;
+}
+
 export const HINTS = [
   { id: 'poke', text: 'Click the glowing Ember (or hold Space) to knock cinders loose.', when: () => true, done: (S) => S.stats.pokes >= 5 || activePerks(S).autopoke },
   { id: 'haul', text: 'Your Hauler carries cinders from the heap to the Hoard. Only delivered cinders count.', when: (S) => S.stats.pokes >= 5, done: (S, t) => S.stats.lifetime >= 20 && t > 6 },
@@ -211,6 +218,7 @@ export const HINTS = [
   { id: 'burrow', text: 'No idle Nubs left! Dig a Burrow at the top of the Village tab: each one houses 2 more Nubs.', when: (S) => idleNubs(S) === 0, done: (S) => S.burrows > 1 },
   { id: 'warmth', text: 'Cinders left on the heap slowly burn, warming the frozen ground. Fill the Warmth bar to Thaw.', when: (S) => heapFill(S) > 0.3, done: (S, t) => t > 14 },
   { id: 'overflow', text: 'The heap is full, so it burns at top speed (good for Warmth). Extra cinders spill off: hire Gatherers to turn them into money, or dig a Deeper Pit to burn more at once.', when: (S) => S.time - S.lastOverflow < 1 && S.time > 120, done: (S, t) => t > 12 },
+  { id: 'spill', text: 'Most of your cinders are spilling and very few are carried home. More Gatherers and carry upgrades turn spills into money; extra damage now mostly adds Warmth (spills give a little each).', when: spillHeavy, done: (S, t) => t > 18 },
   { id: 'thaw1', text: 'Thaw! New cinders are worth ×3, and you earned a Heartcoal. Spend it in the Hearth tab.', when: (S) => S.thaw >= 1, done: (S, t) => Object.keys(S.hearth).length > 0 || t > 20 },
   { id: 'sunmote', text: 'A golden Sunmote! Click it (or press S) before it fades for a gift.', when: (S) => !!S.sunmote.active, done: (S, t) => S.stats.sunmotes > 0 || !S.sunmote.active },
   { id: 'rekindle', text: 'The stars are watching. Rekindle in the Stars tab: start over, keeping permanent Starlight upgrades and automation.', when: (S) => S.meta.bestThaw >= REKINDLE_MIN_THAW, done: (S, t) => S.meta.runs > 1 || t > 25 },

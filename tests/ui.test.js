@@ -61,3 +61,17 @@ test('UI: buy-row states follow the economy reason codes', () => {
   assert.equal(buyState(E.checkHire(S, 'bonk'), false), 'blocked');
   assert.equal(buyState({ ok: false, code: E.MAX }, true), 'maxed');
 });
+
+test('UI: the spill tip shows only when spills swamp collection (from Thaw 2)', async () => {
+  const { HINTS, spillHeavy } = await import('../src/ui/content.js');
+  const hint = HINTS.find((x) => x.id === 'spill');
+  assert.equal(hint.when, spillHeavy);
+  const S = createState(3);
+  Object.assign(S.acc, { deposited: 30, burned: 110, lost: 860 });
+  assert.equal(spillHeavy(S), false, 'not before Thaw 2');
+  S.thaw = 2;
+  Object.assign(S.acc, { deposited: 300, burned: 1100, lost: 8600 });
+  assert.equal(spillHeavy(S), true, '86% spilled, 3% carried');
+  Object.assign(S.acc, { deposited: 2000, burned: 1000, lost: 7000 });
+  assert.equal(spillHeavy(S), false, '20% carried is fine');
+});
